@@ -152,6 +152,136 @@ pub fn find_fm_installs(saved: Option<&Path>) -> Vec<FmInstall> {
     dedup_installs(list)
 }
 
+// ---- inceleme ve kurulum -----------------------------------------------------------------------
+
+const DLL_NAME: &str = "FM27Trainer.Bridge.dll";
+
+fn plugins_dir(fm: &Path) -> PathBuf {
+    fm.join("BepInEx").join("plugins")
+}
+
+/// Bridge'in yazıldığı tek yer: `<FM>\BepInEx\plugins\FM27Trainer.Bridge\FM27Trainer.Bridge.dll`.
+pub fn target_path(fm: &Path) -> PathBuf {
+    plugins_dir(fm).join("FM27Trainer.Bridge").join(DLL_NAME)
+}
+
+fn has_bepinex(fm: &Path) -> bool {
+    fm.join("BepInEx").join("core").join("BepInEx.Unity.IL2CPP.dll").is_file()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BridgeState {
+    NoBepInEx,
+    NotInstalled,
+    Outdated { installed_sha: String },
+    UpToDate,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inspection {
+    pub state: BridgeState,
+    /// `plugins\` altında başka yerde duran aynı adlı kopyalar (BepInEx onları da yükler)
+    pub strays: Vec<PathBuf>,
+}
+
+fn find_strays(fm: &Path) -> Vec<PathBuf> {
+    let target = target_path(fm);
+    let mut out = Vec::new();
+    let mut stack = vec![plugins_dir(fm)];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(DLL_NAME)) && p != target {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+pub fn inspect(dir: &Path, embedded_sha: &str) -> Inspection {
+    let state = if !has_bepinex(dir) {
+        BridgeState::NoBepInEx
+    } else {
+        match std::fs::read(target_path(dir)) {
+            Err(_) => BridgeState::NotInstalled,
+            Ok(b) => {
+                let sha = sha256_hex(&b);
+                if sha == embedded_sha { BridgeState::UpToDate } else { BridgeState::Outdated { installed_sha: sha } }
+            }
+        }
+    };
+    Inspection { state, strays: find_strays(dir) }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallError {
+    FmRunning,
+    NoBepInEx,
+    Io(String),
+    Verify,
+}
+
+impl std::fmt::Display for InstallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::FmRunning => f.write_str(crate::t!(
+                "Sluit FM27 om de spelplugin te installeren.",
+                "Close FM27 to install the game plugin.",
+                "Oyun eklentisini kurmak için FM27'yi kapatın."
+            )),
+            Self::NoBepInEx => f.write_str(crate::t!(
+                "BepInEx 6 (IL2CPP) is niet geïnstalleerd in deze FM27-map.",
+                "BepInEx 6 (IL2CPP) is not installed in this FM27 folder.",
+                "Bu FM27 klasöründe BepInEx 6 (IL2CPP) kurulu değil."
+            )),
+            Self::Io(e) => write!(f, "{}: {e}", crate::t!("Schrijven mislukt", "Write failed", "Yazma başarısız")),
+            Self::Verify => f.write_str(crate::t!(
+                "De geschreven plugin klopt niet; probeer het opnieuw.",
+                "The written plugin does not match; please try again.",
+                "Yazılan eklenti doğrulanamadı; tekrar deneyin."
+            )),
+        }
+    }
+}
+
+/// Bridge'i kurar ya da günceller. FM bu klasörden çalışıyorsa ya da BepInEx yoksa hiçbir şey yazmaz.
+/// Başıboş kopyalar `.disabled` olur; eski DLL `.bak` olarak saklanır; önce geçici dosyaya yazılır, sonra
+/// yeniden adlandırılır ve geri okunup doğrulanır. `<FM>\BepInEx\plugins\` dışında hiçbir şeye dokunmaz.
+pub fn install(dir: &Path, dll: &[u8], fm_running: &dyn Fn(&Path) -> bool) -> Result<(), InstallError> {
+    if fm_running(dir) {
+        return Err(InstallError::FmRunning);
+    }
+    if !has_bepinex(dir) {
+        return Err(InstallError::NoBepInEx);
+    }
+    let io = |e: std::io::Error| InstallError::Io(e.to_string());
+    for stray in find_strays(dir) {
+        let mut disabled = stray.clone().into_os_string();
+        disabled.push(".disabled");
+        std::fs::rename(&stray, PathBuf::from(disabled)).map_err(io)?;
+    }
+    let target = target_path(dir);
+    std::fs::create_dir_all(target.parent().unwrap_or(dir)).map_err(io)?;
+    if target.exists() {
+        std::fs::copy(&target, target.with_extension("dll.bak")).map_err(io)?;
+    }
+    let tmp = target.with_extension("dll.tmp");
+    std::fs::write(&tmp, dll).map_err(io)?;
+    std::fs::rename(&tmp, &target).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        io(e)
+    })?;
+    match std::fs::read(&target) {
+        Ok(b) if b == dll => Ok(()),
+        _ => Err(InstallError::Verify),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +392,97 @@ mod tests {
         for i in find_fm_installs(None) {
             println!("{:?}  {}", i.source, i.dir.display());
         }
+    }
+
+    /// Sahte FM klasörü: fm.exe, fm_Data, (isteğe bağlı) BepInEx 6 IL2CPP.
+    fn fake_fm(tag: &str, bepinex: bool) -> TempDir {
+        let t = TempDir::new(tag);
+        std::fs::write(t.0.join("fm.exe"), b"exe").unwrap();
+        std::fs::create_dir(t.0.join("fm_Data")).unwrap();
+        if bepinex {
+            std::fs::create_dir_all(t.0.join("BepInEx/core")).unwrap();
+            std::fs::write(t.0.join("BepInEx/core/BepInEx.Unity.IL2CPP.dll"), b"bie").unwrap();
+        }
+        t
+    }
+
+    fn target(dir: &std::path::Path) -> std::path::PathBuf {
+        dir.join("BepInEx/plugins/FM27Trainer.Bridge/FM27Trainer.Bridge.dll")
+    }
+
+    const NEW: &[u8] = b"MZ-new-bridge";
+    fn not_running(_: &std::path::Path) -> bool {
+        false
+    }
+
+    #[test]
+    fn inspect_reports_each_state() {
+        let sha = sha256_hex(NEW);
+        let none = fake_fm("insp-none", false);
+        assert_eq!(inspect(&none.0, &sha).state, BridgeState::NoBepInEx);
+        let t = fake_fm("insp", true);
+        assert_eq!(inspect(&t.0, &sha).state, BridgeState::NotInstalled);
+        std::fs::create_dir_all(target(&t.0).parent().unwrap()).unwrap();
+        std::fs::write(target(&t.0), b"old").unwrap();
+        assert_eq!(inspect(&t.0, &sha).state, BridgeState::Outdated { installed_sha: sha256_hex(b"old") });
+        std::fs::write(target(&t.0), NEW).unwrap();
+        assert_eq!(inspect(&t.0, &sha).state, BridgeState::UpToDate);
+    }
+
+    #[test]
+    fn install_writes_dll_and_keeps_backup() {
+        let t = fake_fm("inst", true);
+        std::fs::create_dir_all(target(&t.0).parent().unwrap()).unwrap();
+        std::fs::write(target(&t.0), b"old").unwrap();
+        install(&t.0, NEW, &not_running).unwrap();
+        assert_eq!(std::fs::read(target(&t.0)).unwrap(), NEW);
+        assert_eq!(std::fs::read(target(&t.0).with_extension("dll.bak")).unwrap(), b"old");
+        assert!(!target(&t.0).with_extension("dll.tmp").exists());
+    }
+
+    #[test]
+    fn install_refuses_when_running() {
+        let t = fake_fm("inst-run", true);
+        std::fs::create_dir_all(target(&t.0).parent().unwrap()).unwrap();
+        std::fs::write(target(&t.0), b"old").unwrap();
+        let running = |_: &std::path::Path| true;
+        assert_eq!(install(&t.0, NEW, &running), Err(InstallError::FmRunning));
+        assert_eq!(std::fs::read(target(&t.0)).unwrap(), b"old", "FM açıkken hiçbir şey yazılmaz");
+    }
+
+    #[test]
+    fn install_refuses_without_bepinex() {
+        let t = fake_fm("inst-nobie", false);
+        assert_eq!(install(&t.0, NEW, &not_running), Err(InstallError::NoBepInEx));
+        assert!(!t.0.join("BepInEx/plugins").exists(), "plugins klasörü oluşturulmaz");
+    }
+
+    #[test]
+    fn install_disables_stray_copies() {
+        let t = fake_fm("inst-stray", true);
+        let stray = t.0.join("BepInEx/plugins/FM27Trainer.Bridge.dll");
+        std::fs::create_dir_all(stray.parent().unwrap()).unwrap();
+        std::fs::write(&stray, b"stray").unwrap();
+        assert_eq!(inspect(&t.0, &sha256_hex(NEW)).strays, vec![stray.clone()]);
+        install(&t.0, NEW, &not_running).unwrap();
+        assert!(!stray.exists(), "kökteki kopya kalmaz");
+        assert_eq!(std::fs::read(stray.with_extension("dll.disabled")).unwrap(), b"stray");
+        assert_eq!(std::fs::read(target(&t.0)).unwrap(), NEW);
+        assert!(inspect(&t.0, &sha256_hex(NEW)).strays.is_empty());
+    }
+
+    #[test]
+    fn install_touches_nothing_else() {
+        let t = fake_fm("inst-other", true);
+        let other = t.0.join("BepInEx/plugins/OtherMod/OtherMod.dll");
+        let cfg = t.0.join("BepInEx/config/x.cfg");
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+        std::fs::write(&other, b"other").unwrap();
+        std::fs::write(&cfg, b"cfg").unwrap();
+        install(&t.0, NEW, &not_running).unwrap();
+        assert_eq!(std::fs::read(&other).unwrap(), b"other");
+        assert_eq!(std::fs::read(&cfg).unwrap(), b"cfg");
     }
 
     #[test]
