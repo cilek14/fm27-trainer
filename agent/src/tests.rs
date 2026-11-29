@@ -484,6 +484,23 @@ fn fm_process_reports_running_fm_and_its_exe() {
     assert_eq!(r["exe"], r"D:\Steam\steamapps\common\Football Manager 27\fm.exe");
 }
 
+/// Kurulum kartı FM'yi arayüz thread'inden sorar: uzun bir opdracht (takvim taraması) `request`'in kilidini
+/// tutarken bile `fm_exe` beklememeli, yoksa arayüz donar.
+#[cfg(windows)]
+#[test]
+fn fm_exe_does_not_wait_for_request_lock() {
+    let _g = reset(Abi::Msvc);
+    let _busy = crate::REQUEST_LOCK.lock().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    // simülasyon thread'e özel: yolu yeni thread'de ver
+    std::thread::spawn(move || {
+        with(|s| s.fm_exe = Some(r"D:\FM27m.exe".into()));
+        tx.send(crate::fm_exe()).ok()
+    });
+    let got = rx.recv_timeout(std::time::Duration::from_secs(2)).expect("fm_exe kilidi bekledi");
+    assert_eq!(got.as_deref(), Some(r"D:\FM27m.exe"));
+}
+
 /// Steam 26797085 Windows: profil bilinir ve yazma live test edildi (29 Kas 2026, set_week + undo);
 /// ping `known_build == true` vermeli, uygulamanın yazma kilidi bu build için açılır.
 #[test]

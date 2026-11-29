@@ -92,12 +92,12 @@ pub fn dedup_installs(list: Vec<FmInstall>) -> Vec<FmInstall> {
     list.into_iter().filter(|i| seen.insert(key(&i.dir))).collect()
 }
 
-/// Çalışan FM'nin klasörü (agent `fm_process`), yoksa None.
+/// Çalışan FM'nin klasörü (`fm27_agent::fm_exe`, kilitsiz), yoksa None.
 #[cfg(windows)]
 pub fn running_fm_dir() -> Option<PathBuf> {
-    let v = crate::agent::request(serde_json::json!({"cmd": "fm_process"})).ok()?;
-    let exe = v.get("exe")?.as_str()?;
-    fm_dir_from_exe(Path::new(exe))
+    // agent'ın opdracht kilidini almadan: bu arayüz thread'inden çağrılır
+    let exe = fm27_agent::fm_exe()?;
+    fm_dir_from_exe(Path::new(&exe))
 }
 
 /// FM bu klasörden çalışıyor mu (kurulumdan hemen önce de sorulur).
