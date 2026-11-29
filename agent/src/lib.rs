@@ -167,6 +167,14 @@ pub fn dispatch(req: &Value) -> Result<Value, String> {
             game::set_allow_untested(on);
             Ok(json!({"untested_writes": on}))
         }
+        // kurulum sihirbazı: çalışan FM ve exe yolu (salt okuma; save yüklü olmasa da)
+        "fm_process" => {
+            #[cfg(any(windows, test))]
+            let (running, exe) = (mem::find_fm().is_some(), mem::fm_exe());
+            #[cfg(not(any(windows, test)))]
+            let (running, exe): (bool, Option<String>) = (false, None);
+            Ok(json!({"running": running, "exe": exe}))
+        }
         "club" => game::club().map(|c| json!(c)),
         "squad" => game::squad().map(|s| json!(s)),
         "training_squad" => game::training_squad().map(|s| json!(s)),

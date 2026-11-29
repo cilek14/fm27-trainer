@@ -19,6 +19,7 @@ fn reset(abi: Abi) -> std::sync::MutexGuard<'static, ()> {
         s.abi = abi;
         s.blocks.clear();
         s.images.clear();
+        s.fm_exe = None;
     });
     game::reset();
     game::set_allow_untested(false);
@@ -469,6 +470,18 @@ fn unknown_build_is_read_only() {
     // geen bekende build: geen staflijst, geen RTTI → geen manager, en zeker geen schrijfacties
     assert!(call(json!({"cmd": "club"})).unwrap_err().contains("manager"));
     assert_eq!(call(json!({"cmd": "ping"})).unwrap()["known_build"], false);
+}
+
+/// Kurulum sihirbazı için çalışan FM'nin exe yolu (salt okuma).
+#[test]
+fn fm_process_reports_running_fm_and_its_exe() {
+    let _g = reset(Abi::Msvc);
+    let r = call(json!({"cmd": "fm_process"})).unwrap();
+    assert_eq!(r["running"], true, "simülasyonda FM hep çalışıyor (pid 4242)");
+    assert_eq!(r["exe"], serde_json::Value::Null, "yol bilinmiyorsa null");
+    with(|s| s.fm_exe = Some(r"D:\Steam\steamapps\common\Football Manager 27\fm.exe".into()));
+    let r = call(json!({"cmd": "fm_process"})).unwrap();
+    assert_eq!(r["exe"], r"D:\Steam\steamapps\common\Football Manager 27\fm.exe");
 }
 
 /// Steam 26797085 Windows: profil bilinir ve yazma live test edildi (29 Kas 2026, set_week + undo);
