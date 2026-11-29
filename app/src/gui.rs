@@ -127,9 +127,15 @@ struct Settings {
     /// Kondisyon değiştikçe önerilen sakatlık önleyici bireysel yoğunluğu otomatik uygula.
     #[serde(default)]
     auto_individual_intensity: bool,
-    /// Bireysel yoğunluk profili (Korumacı / Dengeli / Gelişim Odaklı).
+    /// Bireysel yoğunluk profili (As Takım: Korumacı / Dengeli / Gelişim Odaklı).
     #[serde(default)]
     intensity_profile: individual::IntensityProfile,
+    /// Alt yaş / rezerv takımları için varsayılan bireysel yoğunluk profili.
+    #[serde(default = "default_youth_intensity_profile")]
+    youth_intensity_profile: individual::IntensityProfile,
+    /// Takım indeksine göre özel seçilmiş bireysel yoğunluk profilleri.
+    #[serde(default)]
+    team_intensity_profiles: std::collections::HashMap<usize, individual::IntensityProfile>,
     #[serde(default = "ten")]
     auto_read_secs: u32,
     /// Bij meer dan één manager in de save: de UID van de club van de manager die de app bedient.
@@ -158,8 +164,54 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { lang: i18n::detect(), rate: 1.17, capture_delay: true, auto_training: true, allow_untested: false, auto_read: false, auto_memory_sync: false, auto_individual_intensity: false, intensity_profile: individual::IntensityProfile::default(), auto_read_secs: 10, manager_club: None, training_team: None, auto_update: true, role_training_mode: true, ui_scale: UiScale::Auto, youth_dev_mode: true, preseason_intensity_chosen: false, planner: PlannerSettings::default() }
+        Settings {
+            lang: i18n::detect(),
+            rate: 1.17,
+            capture_delay: true,
+            auto_training: true,
+            allow_untested: false,
+            auto_read: false,
+            auto_memory_sync: false,
+            auto_individual_intensity: false,
+            intensity_profile: individual::IntensityProfile::default(),
+            youth_intensity_profile: default_youth_intensity_profile(),
+            team_intensity_profiles: std::collections::HashMap::new(),
+            auto_read_secs: 10,
+            manager_club: None,
+            training_team: None,
+            auto_update: true,
+            role_training_mode: true,
+            ui_scale: UiScale::Auto,
+            youth_dev_mode: true,
+            preseason_intensity_chosen: false,
+            planner: PlannerSettings::default(),
+        }
     }
+}
+
+impl Settings {
+    pub(crate) fn profile_for_team(&self, team_slot: Option<usize>) -> individual::IntensityProfile {
+        match team_slot {
+            None => self.intensity_profile,
+            Some(idx) => self.team_intensity_profiles.get(&idx).copied().unwrap_or(self.youth_intensity_profile),
+        }
+    }
+
+    pub(crate) fn set_profile_for_team(&mut self, team_slot: Option<usize>, profile: individual::IntensityProfile) {
+        match team_slot {
+            None => self.intensity_profile = profile,
+            Some(idx) if profile == self.youth_intensity_profile => {
+                self.team_intensity_profiles.remove(&idx);
+            }
+            Some(idx) => {
+                self.team_intensity_profiles.insert(idx, profile);
+            }
+        }
+    }
+}
+
+fn default_youth_intensity_profile() -> individual::IntensityProfile {
+    individual::IntensityProfile::Development
 }
 
 fn yes() -> bool {
@@ -464,7 +516,10 @@ impl App {
         };
         let mut individual = IndividualState::default();
         individual.auto_apply_intensity = settings.auto_individual_intensity;
-        individual.profile = settings.intensity_profile;
+        individual.profile = settings.profile_for_team(active_team);
+        individual.first_team_profile = settings.intensity_profile;
+        individual.youth_profile = settings.youth_intensity_profile;
+        individual.team_profiles = settings.team_intensity_profiles.clone();
         individual.role_training_mode = settings.role_training_mode;
         let show_camp_modal = std::env::var_os("FM27_CAMP_MODAL").is_some();
         let camp_modal_draft = settings.planner.preseason_intensity;
@@ -640,12 +695,15 @@ impl App {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_else(|| planner::default_calendar(&self.cal_opts));
-        self.last_bepinex_utc = peek_bepinex_utc().unwrap_or_default();
+        self.last_bepinex_utc.clear();
         self.week_plan = None;
         self.year.clear();
         self.tactic_pick = None;
         self.tactics_asked = false;
         self.individual.bottlenecks.clear();
+        self.individual.profile = self.settings.profile_for_team(next_team);
+        self.individual.selection_seeded = false;
+        self.individual.tactics_requested = false;
         self.live.choose(ctx, (club, next_team));
     }
 
@@ -1142,20 +1200,38 @@ impl App {
         });
     }
 
-    /// BepInEx köprüsünden (bepinex-tactical-dump.json) 4 bileşen + 17 faktörü kesin değerlerle yükler.
+    /// BepInEx köprüsünden (bepinex-tactical-dump.json) bireysel verileri ve (varsa) 4 bileşen + 17 faktörü yükler.
     fn sync_from_bepinex(&mut self, explicit: bool) {
         let mut names = std::collections::HashMap::new();
         let mut uid_to_rid = std::collections::HashMap::new();
+        let mut active_rids = std::collections::HashSet::new();
         for p in &self.live.squad {
             let rid = p.get("runtime_id").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
             if rid == 0 {
                 continue;
             }
+            active_rids.insert(rid);
             if let Some(uid) = p.get("uid").and_then(|v| v.as_u64()) {
                 uid_to_rid.insert(uid as u32, rid);
             }
             if let Some(n) = p.get("name").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
                 names.insert(rid, n.to_string());
+            }
+        }
+        for team in &self.live.club_squads {
+            if let Some(players) = team.get("players").and_then(|v| v.as_array()) {
+                for p in players {
+                    let rid = p.get("runtime_id").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    if rid == 0 {
+                        continue;
+                    }
+                    if let Some(uid) = p.get("uid").and_then(|v| v.as_u64()) {
+                        uid_to_rid.entry(uid as u32).or_insert(rid);
+                    }
+                    if let Some(n) = p.get("name").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                        names.entry(rid).or_insert_with(|| n.to_string());
+                    }
+                }
             }
         }
         if let Some(td) = &self.live.tactics {
@@ -1167,9 +1243,9 @@ impl App {
                 }
             }
         }
-        let squad_rids: std::collections::HashSet<u32> = names.keys().copied().collect();
+        let squad_rids = active_rids;
 
-        let Some((mut next, updated, dump_complete)) = read_bepinex_dump_for(&squad_rids) else {
+        let Ok(text) = std::fs::read_to_string(bepinex_dump_file()) else {
             if explicit {
                 self.set_status(
                     t!(
@@ -1182,6 +1258,13 @@ impl App {
             }
             return;
         };
+        let Ok(root) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return;
+        };
+        let Some(updated) = root.get("updated_utc").and_then(|v| v.as_str()).map(str::to_string) else {
+            return;
+        };
+
         if !explicit && updated == self.last_bepinex_utc {
             // Kadro isimleri sonradan yüklendiyse eksik oyuncu isimlerini tamamla
             if !self.individual.bottlenecks.is_empty() && !names.is_empty() {
@@ -1195,44 +1278,78 @@ impl App {
             }
             return;
         }
-        self.last_bepinex_utc = updated;
-        if let Ok(text) = std::fs::read_to_string(bepinex_dump_file()) {
-            if let Ok(root) = serde_json::from_str::<serde_json::Value>(&text) {
-                let parsed = individual::parse_bepinex_individual(&root, &names);
-                self.individual.bottlenecks = parsed.bottlenecks;
-                for (rid, lvl) in parsed.intensities {
-                    self.individual.current_intensities.insert(rid, lvl);
-                }
-                for (rid, fid) in parsed.current_focuses {
-                    self.individual.current_focuses.insert(rid, fid);
-                }
-                for (rid, pr) in parsed.current_pos_roles {
-                    self.individual.current_pos_roles.insert(rid, pr);
-                }
-                for (rid, oop) in parsed.current_oop_roles {
-                    self.individual.current_oop_roles.insert(rid, oop);
-                }
-                for (id, name) in parsed.focus_options {
-                    self.individual.focus_options.insert(id, name);
-                }
-                for opt in parsed.pos_role_options {
-                    if let Some(existing) = self
-                        .individual
-                        .pos_role_options
-                        .iter_mut()
-                        .find(|x| x.pos_id == opt.pos_id && x.role_id == opt.role_id)
-                    {
-                        existing.name = opt.name;
-                    } else {
-                        self.individual.pos_role_options.push(opt);
-                    }
-                }
-                for (id, name) in parsed.oop_role_options {
-                    self.individual.oop_role_options.insert(id, name);
-                }
-                self.individual.session_ready = parsed.session_ready;
+        self.last_bepinex_utc = updated.clone();
+
+        // Taktiksel Verimlilik ekranı ("data") boş olsa bile bireysel oturum / yoğunluk / odak verilerini her zaman ayrıştır.
+        let parsed = individual::parse_bepinex_individual(&root, &names);
+        let mut live_changed = false;
+        if !parsed.bottlenecks.is_empty() {
+            self.individual.bottlenecks = parsed.bottlenecks;
+        }
+        for (rid, lvl) in parsed.intensities {
+            if self.individual.current_intensities.insert(rid, lvl) != Some(lvl) {
+                live_changed = true;
             }
         }
+        for (rid, fid) in parsed.current_focuses {
+            if self.individual.current_focuses.insert(rid, fid) != Some(fid) {
+                live_changed = true;
+            }
+        }
+        for (rid, pr) in parsed.current_pos_roles {
+            self.individual.current_pos_roles.insert(rid, pr);
+        }
+        for (rid, oop) in parsed.current_oop_roles {
+            self.individual.current_oop_roles.insert(rid, oop);
+        }
+        for (id, name) in parsed.focus_options {
+            self.individual.focus_options.insert(id, name);
+        }
+        for opt in parsed.pos_role_options {
+            if let Some(existing) = self
+                .individual
+                .pos_role_options
+                .iter_mut()
+                .find(|x| x.pos_id == opt.pos_id && x.role_id == opt.role_id)
+            {
+                existing.name = opt.name;
+            } else {
+                self.individual.pos_role_options.push(opt);
+            }
+        }
+        for (id, name) in parsed.oop_role_options {
+            self.individual.oop_role_options.insert(id, name);
+        }
+        let prev_ready = self.individual.session_ready;
+        self.individual.session_ready = parsed.session_ready;
+        if live_changed || (!prev_ready && parsed.session_ready) {
+            self.individual.last_auto_apply = None;
+        }
+
+        let Some((mut next, _, dump_complete)) = read_bepinex_dump_for(&squad_rids) else {
+            if explicit {
+                if self.page == Page::Individual && self.individual.session_ready {
+                    self.set_status(
+                        t!(
+                            "Individuele trainingsgegevens bijgewerkt vanuit de spelmodule.",
+                            "Updated individual training data from the game plugin.",
+                            "Bireysel antrenman verileri oyun eklentisinden güncellendi."
+                        ),
+                        false,
+                    );
+                } else {
+                    self.set_status(
+                        t!(
+                            "Geen teamanalysegegevens gevonden. Open in FM27 eenmaal Tactical Effectiveness.",
+                            "No team analysis data found. Open Tactical Effectiveness once in FM27.",
+                            "Takım analizi verisi bulunamadı. FM27'de Taktiksel Verimlilik ekranını bir kez açın."
+                        ),
+                        true,
+                    );
+                }
+            }
+            return;
+        };
         let changed = !same_values(&self.eff, &next);
         if let Some(d) = self.live.club.as_ref().and_then(|c| c.get("today")) {
             let y = d.get("year").and_then(|x| x.as_i64());
@@ -1774,6 +1891,18 @@ impl App {
                     );
                     ui.label(theme::ic(icon::INFO).color(theme::TEXT_FAINT).size(14.0))
                         .on_hover_text(auto_tip);
+                    if self.live.untested_build {
+                        ui.label(
+                            RichText::new(t!("Niet-geteste FM-versie", "Untested FM build", "Test edilmemiş FM sürümü"))
+                                .size(12.0)
+                                .color(theme::WARNING),
+                        )
+                        .on_hover_text(t!(
+                            "Deze FM-versie staat niet in de lijst van gemeten versies. De training wordt alleen geschreven als de opbouw van de kalender en de oude waarde van elke dag kloppen; anders wordt niets veranderd.",
+                            "This FM build is not in the list of measured builds. Training is only written when the calendar structure and the old value of every day check out; otherwise nothing is changed.",
+                            "Bu FM sürümü ölçülmüş sürümler listesinde yok. Antrenman yalnızca takvim yapısı ve her günün eski değeri doğrulanırsa yazılır; aksi halde hiçbir şey değiştirilmez."
+                        ));
+                    }
 
                     ui.add_space(6.0);
                     if theme::button(ui, icon::EYE, t!("Bekijk plan", "Preview"), can).clicked() {
@@ -2747,11 +2876,7 @@ impl App {
 
             theme::setting_row_tip(
                 ui,
-                t!(
-                    "Team Bonding naar zondag verplaatsen",
-                    "Move Team Bonding to Sunday",
-                    "Takım kaynaşmasını Pazar'a taşı"
-                ),
+                t!("Team Bonding naar zondag verplaatsen", "Move Team Bonding to Sunday", "Takım kaynaşmasını Pazar'a taşı"),
                 Some(t!(
                     "Verplaatst één Team Bonding-sessie naar de rustdag op zondag",
                     "Moves one Team Bonding session to Sunday's rest day",
@@ -2763,6 +2888,59 @@ impl App {
                     *dirty |= theme::toggle(ui, &mut app.settings.planner.sunday_team_bonding).changed();
                 },
             );
+
+            {
+                use individual::IntensityProfile;
+                let prof_opts: [(IntensityProfile, &str); 3] = [
+                    (IntensityProfile::Protective, IntensityProfile::Protective.label()),
+                    (IntensityProfile::Balanced, IntensityProfile::Balanced.label()),
+                    (IntensityProfile::Development, IntensityProfile::Development.label()),
+                ];
+                theme::setting_row(
+                    ui,
+                    t!(
+                        "Individuele trainingsfocus (Eerste elftal)",
+                        "Individual focus (First Team)",
+                        "Bireysel antrenman odağı (As Takım)"
+                    ),
+                    Some(app.settings.intensity_profile.description()),
+                    |ui| {
+                        if theme::segmented(ui, "settings_ft_profile", &mut app.settings.intensity_profile, &prof_opts) {
+                            app.individual.first_team_profile = app.settings.intensity_profile;
+                            if app.active_team_slot().is_none() {
+                                app.individual.profile = app.settings.intensity_profile;
+                                app.individual.selection_seeded = false;
+                            }
+                            app.individual.last_auto_apply = None;
+                            *dirty = true;
+                        }
+                    },
+                );
+                theme::setting_row(
+                    ui,
+                    t!(
+                        "Individuele trainingsfocus (Jeugdteams)",
+                        "Individual focus (Youth teams)",
+                        "Bireysel antrenman odağı (Alt yaş takımları)"
+                    ),
+                    Some(app.settings.youth_intensity_profile.description()),
+                    |ui| {
+                        if theme::segmented(ui, "settings_youth_profile", &mut app.settings.youth_intensity_profile, &prof_opts) {
+                            let youth = app.settings.youth_intensity_profile;
+                            app.settings.team_intensity_profiles.retain(|_, p| *p != youth);
+                            app.individual.youth_profile = youth;
+                            app.individual.team_profiles = app.settings.team_intensity_profiles.clone();
+                            let slot = app.active_team_slot();
+                            if slot.is_some() {
+                                app.individual.profile = app.settings.profile_for_team(slot);
+                                app.individual.selection_seeded = false;
+                            }
+                            app.individual.last_auto_apply = None;
+                            *dirty = true;
+                        }
+                    },
+                );
+            }
 
             // Gelişmiş eşikler (varsayılan kapalı)
             ui.add_space(8.0);
@@ -2914,8 +3092,9 @@ impl App {
                                 "Önce kayıt yedeği alın. Yalnızca bu oturum için geçerli."
                             )),
                             Some(t!(
-                                "FM27 Training Assistant past alleen iets aan op FM-versies die het kent (Steam op Windows en Mac, Game Pass / Xbox-app op Windows). Op andere versies (na een FM-update, of bijvoorbeeld Epic) staat de app op alleen lezen. Kloppen club, budget en selectie in de app met wat FM laat zien? Dan kun je aanpassen hier toestaan. Elke wijziging wordt eerst gecontroleerd, kan ongedaan worden gemaakt en blijft pas bewaard als je in FM opslaat. Maak eerst een backup van je save.",
-                                "FM27 Training Assistant only changes things on FM builds it knows (Steam on Windows and Mac, Game Pass / Xbox app on Windows). On other builds (after an FM update, or Epic for example) the app is read-only. Do club, budget and squad in the app match what FM shows? Then you can allow changes here. Every change is checked first, can be undone and only sticks once you save in FM. Back up your save first."
+                                "Op een FM-versie die de app niet kent (na een FM-update, of bijvoorbeeld Epic) schrijft hij de training pas nadat de opbouw van de kalender en de oude waarde van elke dag zijn gecontroleerd; mislukt een stap, dan wordt alles teruggezet. Zet dit alleen aan als de app meldt dat de kalender niet gecontroleerd kon worden. Maak eerst een backup van je save.",
+                                "On an FM build the app does not know (after an FM update, or Epic for example) it writes training only after checking the calendar structure and the old value of every day; if a step fails, everything is rolled back. Turn this on only if the app reports that the calendar could not be checked. Back up your save first.",
+                                "Uygulamanın tanımadığı bir FM sürümünde (FM güncellemesinden sonra ya da örneğin Epic'te) antrenman ancak takvim yapısı ve her günün eski değeri doğrulandıktan sonra yazılır; bir adım başarısız olursa her şey geri alınır. Bunu yalnızca uygulama takvimin doğrulanamadığını bildirirse açın. Önce kayıt yedeği alın."
                             )),
                             false,
                             |ui| {
@@ -2936,7 +3115,14 @@ impl App {
                             } else if app.settings.allow_untested {
                                 (theme::WARNING, t!("Niet-geteste FM-versie: aanpassen toegestaan.", "Untested FM build: changes allowed."))
                             } else {
-                                (theme::WARNING, t!("Niet-geteste FM-versie: alleen lezen.", "Untested FM build: read-only."))
+                                (
+                                    theme::WARNING,
+                                    t!(
+                                        "Niet-geteste FM-versie: de kalender wordt bij elke schrijfactie gecontroleerd.",
+                                        "Untested FM build: the calendar is checked on every write.",
+                                        "Test edilmemiş FM sürümü: takvim her yazmada doğrulanıyor."
+                                    ),
+                                )
                             };
                             ui.horizontal(|ui| {
                                 theme::status_dot(ui, c);
@@ -3385,7 +3571,20 @@ impl eframe::App for App {
         }
         self.live.allow_untested = self.settings.allow_untested;
         self.live.choice = (self.settings.manager_club, self.active_team_slot());
+        self.individual.first_team_profile = self.settings.intensity_profile;
+        self.individual.youth_profile = self.settings.youth_intensity_profile;
+        self.individual.team_profiles = self.settings.team_intensity_profiles.clone();
         self.live.tick(ctx, &self.eff, &self.settings.planner, self.settings.auto_training);
+        if self.individual.auto_apply_intensity
+            && self.live.connected
+            && self.live.tactics.is_none()
+            && !self.live.tactics_busy()
+            && !self.individual.tactics_requested
+            && std::env::var_os("FM27_SNAPSHOT").is_none()
+        {
+            self.individual.tactics_requested = true;
+            self.live.load_tactics(ctx);
+        }
         if !self.settings.preseason_intensity_chosen
             && !self.camp_prompted_this_session
             && !self.show_camp_modal
@@ -3411,9 +3610,15 @@ impl eframe::App for App {
         }
         self.last_memory_rev = self.live.memory_rev;
         let _ = (self.settings.auto_memory_sync, self.memory_sync_pending);
+        let auto_active = self.live.connected && (self.settings.auto_training || self.individual.auto_apply_intensity);
         let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
         if minimized && std::env::var_os("FM27_SNAPSHOT").is_none() {
-            ctx.request_repaint_after(std::time::Duration::from_secs(5));
+            let wait = if auto_active {
+                std::time::Duration::from_millis(1500)
+            } else {
+                std::time::Duration::from_secs(5)
+            };
+            ctx.request_repaint_after(wait);
             return;
         }
         self.apply_ui_scale(ctx);
@@ -3507,11 +3712,16 @@ impl eframe::App for App {
                             Page::Individual => {
                                 let mut read_bep = false;
                                 let mut save_auto = false;
+                                let active_slot = self.active_team_slot();
+                                let team_lbl = self
+                                    .active_team_short_label()
+                                    .unwrap_or_else(|| t!("Eerste elftal", "First Team", "As Takım").to_string());
                                 individual::render_page(
                                     ui,
                                     ctx,
                                     &mut self.individual,
                                     &mut self.live,
+                                    &team_lbl,
                                     &mut read_bep,
                                     &mut save_auto,
                                 );
@@ -3520,7 +3730,11 @@ impl eframe::App for App {
                                 }
                                 if save_auto {
                                     self.settings.auto_individual_intensity = self.individual.auto_apply_intensity;
-                                    self.settings.intensity_profile = self.individual.profile;
+                                    self.settings.set_profile_for_team(active_slot, self.individual.profile);
+                                    self.individual.first_team_profile = self.settings.intensity_profile;
+                                    self.individual.youth_profile = self.settings.youth_intensity_profile;
+                                    self.individual.team_profiles = self.settings.team_intensity_profiles.clone();
+                                    self.individual.last_auto_apply = None;
                                     self.settings.role_training_mode = self.individual.role_training_mode;
                                     self.save_settings();
                                 }
@@ -3535,11 +3749,16 @@ impl eframe::App for App {
         self.render_camp_modal(ctx);
         let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
         if minimized {
-            ctx.request_repaint_after(std::time::Duration::from_secs(5));
+            let wait = if auto_active {
+                std::time::Duration::from_millis(1500)
+            } else {
+                std::time::Duration::from_secs(5)
+            };
+            ctx.request_repaint_after(wait);
         } else if self.analysis_rx.is_some() || self.live.busy() || self.updater.busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
-        } else if self.settings.auto_read {
-            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        } else if self.settings.auto_read || auto_active {
+            ctx.request_repaint_after(std::time::Duration::from_millis(1500));
         } else {
             ctx.request_repaint_after(std::time::Duration::from_secs(5));
         }
@@ -3857,6 +4076,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn team_profiles_keep_overrides_and_fall_back_to_youth_default() {
+        use crate::individual::IntensityProfile::*;
+        let mut s = Settings::default();
+        s.intensity_profile = Balanced;
+        s.set_profile_for_team(Some(2), Protective);
+        assert_eq!(s.profile_for_team(None), Balanced);
+        assert_eq!(s.profile_for_team(Some(1)), Development);
+        assert_eq!(s.profile_for_team(Some(2)), Protective);
+        assert_eq!(s.youth_intensity_profile, Development, "a team override must not change the youth default");
+        s.set_profile_for_team(Some(2), Development);
+        assert!(s.team_intensity_profiles.is_empty(), "choosing the youth default removes the override");
+    }
+
+    #[test]
     fn readable_plan_title_formats_focus_and_top_two_targets() {
         let targets = [
             (Factor::PassingStyle, 3),
@@ -3886,5 +4119,23 @@ mod tests {
         let old_json = serde_json::to_string(&value).expect("stringify legacy Settings JSON");
         let decoded: Settings = serde_json::from_str(&old_json).expect("backward-compatible Settings decode");
         assert_eq!(decoded.ui_scale, UiScale::Auto);
+    }
+
+    #[test]
+    fn settings_per_team_intensity_profile_defaults_and_overrides() {
+        let mut s = Settings::default();
+        assert_eq!(s.profile_for_team(None), individual::IntensityProfile::Balanced);
+        assert_eq!(s.profile_for_team(Some(1)), individual::IntensityProfile::Development);
+        assert_eq!(s.profile_for_team(Some(2)), individual::IntensityProfile::Development);
+
+        s.set_profile_for_team(None, individual::IntensityProfile::Protective);
+        s.set_profile_for_team(Some(1), individual::IntensityProfile::Balanced);
+        assert_eq!(s.profile_for_team(None), individual::IntensityProfile::Protective);
+        assert_eq!(s.profile_for_team(Some(1)), individual::IntensityProfile::Balanced);
+
+        let raw = serde_json::to_string(&s).expect("serialize Settings");
+        let rt: Settings = serde_json::from_str(&raw).expect("deserialize Settings");
+        assert_eq!(rt.profile_for_team(None), individual::IntensityProfile::Protective);
+        assert_eq!(rt.profile_for_team(Some(1)), individual::IntensityProfile::Balanced);
     }
 }

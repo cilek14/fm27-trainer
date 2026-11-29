@@ -503,6 +503,9 @@ impl UnifiedPlayerRow {
 
 pub struct IndividualState {
     pub profile: IntensityProfile,
+    pub first_team_profile: IntensityProfile,
+    pub youth_profile: IntensityProfile,
+    pub team_profiles: HashMap<usize, IntensityProfile>,
     pub bottlenecks: Vec<PlayerBottleneck>,
     pub current_intensities: HashMap<u32, IntensityLevel>,
     pub current_focuses: HashMap<u32, i32>,
@@ -528,13 +531,16 @@ pub struct IndividualState {
     pub last_auto_apply: Option<std::time::Instant>,
     pub status: String,
     pub status_error: bool,
-    tactics_requested: bool,
+    pub tactics_requested: bool,
 }
 
 impl Default for IndividualState {
     fn default() -> Self {
         Self {
             profile: IntensityProfile::default(),
+            first_team_profile: IntensityProfile::Balanced,
+            youth_profile: IntensityProfile::Development,
+            team_profiles: HashMap::new(),
             bottlenecks: Vec::new(),
             current_intensities: HashMap::new(),
             current_focuses: HashMap::new(),
@@ -1302,6 +1308,16 @@ pub fn build_squad_recommendations(
     current_map: &HashMap<u32, IntensityLevel>,
     profile: IntensityProfile,
 ) -> (Vec<IntensityRecommendation>, usize) {
+    build_squad_recommendations_for_players(&live.squad, live, live.is_youth_team_active(), current_map, profile)
+}
+
+pub fn build_squad_recommendations_for_players(
+    players: &[Value],
+    live: &LiveState,
+    is_youth_team: bool,
+    current_map: &HashMap<u32, IntensityLevel>,
+    profile: IntensityProfile,
+) -> (Vec<IntensityRecommendation>, usize) {
     let today = live.training.as_ref().and_then(|o| o.today);
     let active_w = live.training.as_ref().and_then(|o| {
         o.weeks
@@ -1349,8 +1365,8 @@ pub fn build_squad_recommendations(
         })
         .unwrap_or_default();
 
-    let mut rows = Vec::with_capacity(live.squad.len());
-    for p in &live.squad {
+    let mut rows = Vec::with_capacity(players.len());
+    for p in players {
         let uid = p.get("uid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
         let runtime_id = p.get("runtime_id").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("?").to_string();
@@ -1365,7 +1381,7 @@ pub fn build_squad_recommendations(
             continue;
         }
 
-        let youth_boost = live.is_youth_team_active()
+        let youth_boost = is_youth_team
             && live.youth_dev_mode
             && profile == IntensityProfile::Balanced
             && age.is_some_and(|a| a <= 21);
@@ -1802,15 +1818,15 @@ pub fn build_unified_player_rows(
                 by_rid.insert(f.runtime_id, idx);
             }
             let active_by_applied = state.applied_focuses.get(&f.uid) == Some(&f.focus);
-            let active_by_live = f
-                .focus
-                .match_option_id(&state.focus_options)
+            let matched_opt = f.focus.match_option_id(&state.focus_options);
+            let has_live_focus = state.current_focuses.contains_key(&row.runtime_id);
+            let active_by_live = matched_opt
                 .is_some_and(|(oid, _)| state.current_focuses.get(&row.runtime_id) == Some(&oid));
             row.position = Some(f.natural_pos);
             row.focus_rec = Some(f.focus);
             row.focus_weak_attrs = Some(f.weak_attrs);
             row.focus_reason = Some(f.reason);
-            row.focus_active = active_by_applied || active_by_live;
+            row.focus_active = if has_live_focus { active_by_live } else { active_by_applied };
             if row.focus_cur_name.is_none() {
                 row.focus_cur_name = state
                     .current_focuses
@@ -1827,6 +1843,7 @@ pub fn build_unified_player_rows(
                 by_name.entry(norm).or_insert(idx);
             }
             let active_by_applied = state.applied_focuses.get(&f.uid) == Some(&f.focus);
+            let has_live_focus = state.current_focuses.contains_key(&f.runtime_id);
             let active_by_live = f
                 .focus
                 .match_option_id(&state.focus_options)
@@ -1850,7 +1867,7 @@ pub fn build_unified_player_rows(
                 focus_rec: Some(f.focus),
                 focus_weak_attrs: Some(f.weak_attrs),
                 focus_reason: Some(f.reason),
-                focus_active: active_by_applied || active_by_live,
+                focus_active: if has_live_focus { active_by_live } else { active_by_applied },
                 focus_cur_name: state
                     .current_focuses
                     .get(&f.runtime_id)
@@ -2063,21 +2080,84 @@ impl IndividualState {
         }
     }
 
+    pub fn profile_for_slot(&self, slot: Option<usize>) -> IntensityProfile {
+        match slot {
+            None => self.first_team_profile,
+            Some(idx) => self.team_profiles.get(&idx).copied().unwrap_or(self.youth_profile),
+        }
+    }
+
+    pub fn plan_auto_apply(&self, live: &LiveState) -> (Vec<(u32, IntensityLevel)>, Vec<(u32, i32, String)>, Vec<(u32, AdditionalFocus)>) {
+        let mut int_batch: Vec<(u32, IntensityLevel)> = Vec::new();
+        let mut seen_rids: HashSet<u32> = HashSet::new();
+
+        if !live.club_squads.is_empty() {
+            for team in &live.club_squads {
+                let own = team.get("own").and_then(|b| b.as_bool()) == Some(true);
+                let idx = team.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let slot = if own { None } else { Some(idx) };
+                let prof = if live.effective_choice().1 == slot {
+                    self.profile
+                } else {
+                    self.profile_for_slot(slot)
+                };
+                if let Some(players) = team.get("players").and_then(|v| v.as_array()) {
+                    let (rows, _) = build_squad_recommendations_for_players(
+                        players,
+                        live,
+                        !own,
+                        &self.current_intensities,
+                        prof,
+                    );
+                    for r in rows {
+                        if !r.injured && r.runtime_id != 0 && r.current != Some(r.recommended) && seen_rids.insert(r.runtime_id) {
+                            int_batch.push((r.runtime_id, r.recommended));
+                        }
+                    }
+                }
+            }
+        } else {
+            let (rows, _) = build_squad_recommendations(live, &self.current_intensities, self.profile);
+            for r in rows {
+                if !r.injured && r.runtime_id != 0 && r.current != Some(r.recommended) && seen_rids.insert(r.runtime_id) {
+                    int_batch.push((r.runtime_id, r.recommended));
+                }
+            }
+        }
+
+        let mut foc_batch: Vec<(u32, i32, String)> = Vec::new();
+        let mut foc_applied: Vec<(u32, AdditionalFocus)> = Vec::new();
+        if !self.focus_options.is_empty() {
+            let focus_recs = build_focus_recommendations(live);
+            for f in focus_recs {
+                if f.runtime_id == 0 {
+                    continue;
+                }
+                if let Some((opt_id, opt_name)) = f.focus.match_option_id(&self.focus_options) {
+                    let matches_live = self.current_focuses.get(&f.runtime_id) == Some(&opt_id);
+                    let already_applied = !self.current_focuses.contains_key(&f.runtime_id)
+                        && self.applied_focuses.get(&f.uid) == Some(&f.focus);
+                    if !matches_live && !already_applied {
+                        foc_batch.push((f.runtime_id, opt_id, opt_name));
+                        foc_applied.push((f.uid, f.focus));
+                    }
+                }
+            }
+        }
+
+        (int_batch, foc_batch, foc_applied)
+    }
+
     pub fn maybe_auto_apply(&mut self, live: &LiveState) {
         if !self.auto_apply_intensity || !live.connected || !self.session_ready {
             return;
         }
-        if self.last_auto_apply.is_some_and(|t| t.elapsed().as_secs() < 15) {
+        if self.last_auto_apply.is_some_and(|t| t.elapsed().as_secs() < 8) {
             return;
         }
-        let (rows, _) = build_squad_recommendations(live, &self.current_intensities, self.profile);
-        let diff: Vec<(u32, IntensityLevel)> = rows
-            .iter()
-            .filter(|r| !r.injured && r.runtime_id != 0 && r.current != Some(r.recommended))
-            .map(|r| (r.runtime_id, r.recommended))
-            .collect();
+        let (int_batch, foc_batch, foc_applied) = self.plan_auto_apply(live);
         self.last_auto_apply = Some(std::time::Instant::now());
-        if diff.is_empty() {
+        if int_batch.is_empty() && foc_batch.is_empty() {
             return;
         }
         let mgr_id = live
@@ -2086,12 +2166,26 @@ impl IndividualState {
             .and_then(|c| c.get("manager_runtime_id"))
             .and_then(|v| v.as_u64())
             .unwrap_or(0) as u32;
-        if write_intensity_command(mgr_id, &diff).is_ok() {
-            for (rid, lvl) in diff {
+        if write_combined_recommendations(mgr_id, &int_batch, &foc_batch).is_ok() {
+            for (rid, lvl) in int_batch {
                 self.current_intensities.insert(rid, lvl);
+            }
+            for (rid, opt_id, _) in foc_batch {
+                self.current_focuses.insert(rid, opt_id);
+            }
+            for (uid, fc) in foc_applied {
+                self.applied_focuses.insert(uid, fc);
             }
         }
     }
+}
+
+fn fm_unknown(ui: &mut Ui) {
+    ui.label(theme::faint("FM: ?")).on_hover_text(t!(
+        "De bridge heeft de huidige waarde in FM nog niet gezien.",
+        "The bridge has not seen the current value in FM yet.",
+        "Bridge FM'deki mevcut değeri henüz görmedi."
+    ));
 }
 
 /// Oyuncular sayfası: birleşik sıralanabilir tablo + toplu öneri uygulama + taktik rolü kartı.
@@ -2100,6 +2194,7 @@ pub fn render_page(
     ctx: &egui::Context,
     state: &mut IndividualState,
     live: &mut LiveState,
+    team_label: &str,
     on_read_bepinex: &mut bool,
     on_save_prefs: &mut bool,
 ) {
@@ -2226,7 +2321,12 @@ pub fn render_page(
 
     theme::card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(theme::label_strong(t!("Intensiteitsprofiel:", "Intensity profile:", "Yoğunluk profili:")));
+            let prof_lbl = t!(
+                format!("Individuele focus ({team_label}):"),
+                format!("Individual focus ({team_label}):"),
+                format!("Bireysel odak ({team_label}):")
+            );
+            ui.label(theme::label_strong(prof_lbl));
             let prof_opts: [(IntensityProfile, &str); 3] = [
                 (IntensityProfile::Protective, IntensityProfile::Protective.label()),
                 (IntensityProfile::Balanced, IntensityProfile::Balanced.label()),
@@ -2235,6 +2335,7 @@ pub fn render_page(
             if theme::segmented(ui, "intensity_profile", &mut state.profile, &prof_opts) {
                 *on_save_prefs = true;
                 state.selection_seeded = false;
+                state.last_auto_apply = None;
             }
             ui.label(theme::ic(icon::INFO).color(theme::TEXT_FAINT).size(14.0))
                 .on_hover_text(state.profile.description());
@@ -2242,6 +2343,7 @@ pub fn render_page(
             ui.add_space(8.0);
             if theme::toggle(ui, &mut state.auto_apply_intensity).changed() {
                 *on_save_prefs = true;
+                state.last_auto_apply = None;
             }
             ui.label(theme::label_strong(t!(
                 "Automatisch toepassen",
@@ -2554,9 +2656,16 @@ pub fn render_page(
                                 let resp = ui
                                     .horizontal(|ui| {
                                         theme::pill(ui, lvl.short_label(), lvl.color());
-                                        if r.intensity_cur == Some(lvl) {
-                                            ui.label(theme::ic(icon::CHECK_CIRCLE).color(theme::SUCCESS).size(13.0))
-                                                .on_hover_text(t!("Actief in FM", "Active in FM", "FM'de aktif"));
+                                        match r.intensity_cur {
+                                            Some(cur) if cur == lvl => {
+                                                ui.label(theme::ic(icon::CHECK_CIRCLE).color(theme::SUCCESS).size(13.0))
+                                                    .on_hover_text(t!("Actief in FM", "Active in FM", "FM'de aktif"));
+                                            }
+                                            Some(cur) => {
+                                                ui.label(theme::faint(format!("FM: {}", cur.short_label())))
+                                                    .on_hover_text(t!("Huidige waarde in FM", "Current value in FM", "FM'deki mevcut değer"));
+                                            }
+                                            None => fm_unknown(ui),
                                         }
                                     })
                                     .response;
@@ -2576,6 +2685,11 @@ pub fn render_page(
                                         if r.focus_active {
                                             ui.label(theme::ic(icon::CHECK_CIRCLE).color(theme::SUCCESS).size(13.0))
                                                 .on_hover_text(t!("✓ Gezet", "✓ Set", "✓ Seçildi"));
+                                        } else if let Some(cur) = &r.focus_cur_name {
+                                            ui.label(theme::faint(format!("FM: {cur}")))
+                                                .on_hover_text(t!("Huidige waarde in FM", "Current value in FM", "FM'deki mevcut değer"));
+                                        } else {
+                                            fm_unknown(ui);
                                         }
                                     })
                                     .response;
@@ -3335,5 +3449,88 @@ mod tests {
 
         sort_unified_rows(&mut rows, PlayerSortCol::Condition, false);
         assert_eq!(rows[0].name, "Alpha");
+    }
+
+    #[test]
+    fn parses_bepinex_individual_when_tactical_data_is_empty() {
+        let sample = json!({
+            "updated_utc": "2026-11-29T08:17:55Z",
+            "session_ready": true,
+            "current_intensities": { "119413": 2, "119414": 1 },
+            "current_focuses": { "119413": 3 },
+            "focus_options": { "3": "Quickness" },
+            "data": {}
+        });
+        let parsed = parse_bepinex_individual(&sample, &HashMap::new());
+        assert!(parsed.session_ready);
+        assert!(parsed.bottlenecks.is_empty());
+        assert_eq!(parsed.intensities.get(&119413), Some(&IntensityLevel::Double));
+        assert_eq!(parsed.intensities.get(&119414), Some(&IntensityLevel::Normal));
+        assert_eq!(parsed.current_focuses.get(&119413), Some(&3));
+    }
+
+    #[test]
+    fn focus_active_prefers_live_over_stale_applied_cache() {
+        let mut live = LiveState::default();
+        live.squad = vec![
+            json!({ "uid": 10, "runtime_id": 510, "name": "Alpha", "age": 22, "condition": 9000, "sharpness": 8000, "injuries": [] }),
+        ];
+        live.tactics = Some(tactics::Data {
+            current: 0,
+            tactics: Vec::new(),
+            players: vec![mk_player(10, 12, &[("finishing", 9), ("composure", 10), ("long_shots", 8)])],
+            bench: Vec::new(),
+        });
+        let mut state = IndividualState::default();
+        state.focus_options.insert(3, "Shooting".into());
+        state.focus_options.insert(9, "Strength".into());
+        state.applied_focuses.insert(10, AdditionalFocus::Shooting);
+        state.current_focuses.insert(510, 9);
+
+        let (rows, _) = build_unified_player_rows(&live, &state);
+        let alpha = rows.iter().find(|r| r.runtime_id == 510).expect("Alpha row");
+        assert!(!alpha.focus_active, "live focus differs from recommended, so focus_active must be false");
+    }
+
+    #[test]
+    fn plan_auto_apply_uses_per_team_profiles_for_first_team_and_u19() {
+        let mut live = LiveState::default();
+        live.club_squads = vec![
+            json!({
+                "index": 0,
+                "kind": 0,
+                "age_limit": 100,
+                "own": true,
+                "players": [
+                    { "uid": 100, "runtime_id": 600, "name": "FirstTeam Player", "age": 24, "condition": 9000, "sharpness": 8500, "injuries": [] }
+                ]
+            }),
+            json!({
+                "index": 1,
+                "kind": 11,
+                "age_limit": 19,
+                "own": false,
+                "players": [
+                    { "uid": 200, "runtime_id": 601, "name": "U19 Prospect", "age": 18, "condition": 9000, "sharpness": 8500, "injuries": [] }
+                ]
+            }),
+        ];
+
+        let mut state = IndividualState::default();
+        state.first_team_profile = IntensityProfile::Balanced;
+        state.youth_profile = IntensityProfile::Development;
+        state.profile = IntensityProfile::Balanced;
+        state.current_intensities.insert(600, IntensityLevel::Double);
+        state.current_intensities.insert(601, IntensityLevel::Normal);
+
+        let (int_batch, _, _) = state.plan_auto_apply(&live);
+        assert!(
+            int_batch.contains(&(600, IntensityLevel::Normal)),
+            "First Team Balanced (24y, 90%) should revert to Normal: {int_batch:?}"
+        );
+        assert!(
+            int_batch.contains(&(601, IntensityLevel::Double)),
+            "U19 Development (18y, 90%) should upgrade to Double: {int_batch:?}"
+        );
     }
 }

@@ -18,6 +18,7 @@ use crate::t;
 struct Snapshot {
     club: Option<Value>,
     squad: Option<Vec<Value>>,
+    club_squads: Option<Vec<Value>>,
     teams: Option<Value>,
     message: String,
     error: bool,
@@ -55,6 +56,7 @@ pub struct LiveState {
     pub fm_had: HashMap<NaiveDate, [u16; 3]>,
     pub club: Option<Value>,
     pub squad: Vec<Value>,
+    pub club_squads: Vec<Value>,
     /// Incremented whenever fresh understanding/squad data arrives from FM memory.
     pub memory_rev: u64,
     pub training: Option<Outcome>,
@@ -94,6 +96,7 @@ impl Default for LiveState {
             fm_had: HashMap::new(),
             club: None,
             squad: Vec::new(),
+            club_squads: Vec::new(),
             memory_rev: 0,
             training: None,
             status: String::new(),
@@ -181,6 +184,9 @@ impl LiveState {
         if self.choice != choice {
             self.squad.clear();
             self.tactics_error.clear();
+        }
+        if self.choice.0 != choice.0 {
+            self.club_squads.clear();
         }
         self.choice = choice;
         self.training = None;
@@ -285,19 +291,13 @@ impl LiveState {
                 {
                     snap.squad = Some(a);
                 }
-                // onbekende FM-versie: de module staat dan op alleen-lezen
+                if let Ok(Value::Array(all)) = agent::request(json!({"cmd": "all_squads"})) {
+                    snap.club_squads = Some(all);
+                }
+                // onbekende FM-versie: alleen ter info; de module controleert elke kalenderschrijfactie zelf
                 if let Ok(p) = agent::request(json!({"cmd": "ping"})) {
                     let untested = p.get("known_build").and_then(|v| v.as_bool()) == Some(false);
                     snap.untested = Some(untested);
-                    let allowed = p.get("untested_writes").and_then(|v| v.as_bool()) == Some(true);
-                    if untested && !allowed && snap.message.is_empty() {
-                        snap.message = t!(
-                            "Deze FM-versie is nog niet getest met FM27 Trainer: alleen lezen. Controleer of club en selectie kloppen met FM; aanpassen kun je in Instellingen aanzetten.",
-                            "This FM build has not been verified with FM27 Trainer yet: read-only. Check that club and squad match FM; you can allow changes in Settings."
-                        )
-                        .into();
-                        snap.error = true;
-                    }
                 }
             }
             let _ = tx.send(snap);
@@ -364,6 +364,9 @@ impl LiveState {
                 }
                 if let Some(sq) = s.squad {
                     self.squad = sq;
+                }
+                if let Some(cs) = s.club_squads {
+                    self.club_squads = cs;
                 }
                 if self.connected {
                     self.teams = s.teams;
@@ -460,10 +463,9 @@ impl LiveState {
         // nieuwe effectiveness → komende weken opnieuw plannen
         // automatische modus: alle komende weken volgens plan houden. FM bouwt een week opnieuw op als
         // de wedstrijden erin veranderen (loting, verplaatsing); dat zetten we hier weer recht.
-        let read_only = self.untested_build && !self.allow_untested;
         // een testopname (FM27_SNAPSHOT) mag nooit iets in FM veranderen
         let snapshot = std::env::var_os("FM27_SNAPSHOT").is_some();
-        if auto && !snapshot && self.connected && !read_only && !self.busy() && self.last_auto.is_none_or(|t| t.elapsed().as_secs() >= 8) {
+        if auto && !snapshot && self.connected && !self.busy() && self.last_auto.is_none_or(|t| t.elapsed().as_secs() >= 8) {
             self.last_auto = Some(Instant::now());
             self.training_job(ctx, eff, settings, true, false, true);
         }

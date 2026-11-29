@@ -48,7 +48,7 @@ If you start FM from Steam yourself, reading the Breakdown and planning still wo
 | *Not connected* | Update to the latest version first. Make sure a save is loaded. On a Mac: quit FM and use *Start FM with module*. On Windows: click *Reconnect*. |
 | *No human manager with a club found* | You are on FM's start screen or unemployed in the save. Load a save in which you manage a club. If you do, update the app: this was the error after FM's November updates. |
 | *Training calendar not found* | Update to 0.2.5 or later. |
-| *This FM build is untested: allow changes in Settings first* | FM was patched and the app has not been checked on the new build yet. Reading still works. To make changes anyway: back up your save, then switch on *Allow changes on an untested FM build* in Settings. |
+| *Untested FM build* (Calendar page) | FM was patched and the build is not in the app's list yet. Reading works and the calendar is still kept on plan, but every write is checked first (calendar structure and the old value of each day). Only if the app reports that the calendar could not be checked: back up your save, then switch on *Allow writes on untested FM build* in Settings. |
 | *FM27 is already running* (Mac) | Save, quit FM completely, then click *Start FM with module* again. |
 | The Breakdown is read wrong or only partly | Keep the whole Breakdown visible in FM's window and do not cover it with another window. On Windows with FM in Chinese, Japanese, Korean, Russian or Greek, add that language with *Optical character recognition* in Windows' language settings. |
 | The Mac app will not open | Download the DMG again from the link above; versions 0.2.2 and 0.2.3 had no Mac download. |

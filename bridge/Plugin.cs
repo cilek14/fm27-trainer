@@ -525,6 +525,8 @@ internal static class InteropChannelPatches
             var ir = source.Get()?.TryCast<InteropReference>();
             var pairs = ir?.m_id;
             if (pairs == null) return;
+            var prevSession = _sessionId;
+            var prevMgr = _managerRefVal;
             var count = pairs.Count;
             for (var i = 0; i < count; i++)
             {
@@ -535,6 +537,10 @@ internal static class InteropChannelPatches
                     _managerRefVal = p.Value;
                 else if (p.ID == PairPerson && (p.Value & 0xFF000000) == PersonTag)
                     playerRuntimeId = (uint)(p.Value & 0x00FFFFFF);
+            }
+            if ((prevSession != _sessionId && _sessionId != 0) || (prevMgr == 0 && _managerRefVal != 0 && _sessionId != 0))
+            {
+                FlushLatest();
             }
         }
         catch { }

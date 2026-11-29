@@ -979,6 +979,57 @@ pub fn squad() -> Result<Vec<PlayerInfo>, String> {
     squad_of(chain()?.team)
 }
 
+#[derive(Serialize)]
+pub struct TeamSquadInfo {
+    pub index: usize,
+    pub kind: u8,
+    pub age_limit: u8,
+    pub own: bool,
+    pub players: Vec<PlayerInfo>,
+}
+
+/// Seçili kulübün tüm aktif takımlarının (As Takım, U19/U21/B) kadrolarını tek seferde döner.
+pub fn all_squads() -> Result<Vec<TeamSquadInfo>, String> {
+    let c = chain()?;
+    let today = date_via_static().or_else(|| date_via_team(c.team));
+    let teams = club_teams(c.club);
+    let mut allowed = teams.clone();
+    if !allowed.contains(&c.team) {
+        allowed.push(c.team);
+    }
+    let mut out = Vec::new();
+    for (index, t) in teams.into_iter().enumerate() {
+        if mem::u64_at(t + TEAM_CLUB) != Some(c.club) {
+            continue;
+        }
+        let players = if t == c.team {
+            squad_of(c.team).unwrap_or_default()
+        } else if let Some((_, ptrs)) = pointer_list(t + TEAM_PLAYERS, 250) {
+            let mut seen = std::collections::HashSet::new();
+            let mut list: Vec<PlayerInfo> = ptrs
+                .into_iter()
+                .filter_map(|p| read_player_for_teams(p, &allowed, today))
+                .filter(|info| seen.insert(info.uid))
+                .collect();
+            list.sort_by(|a, b| a.name.cmp(&b.name));
+            list
+        } else {
+            Vec::new()
+        };
+        if players.is_empty() {
+            continue;
+        }
+        out.push(TeamSquadInfo {
+            index,
+            kind: mem::u8_at(t + TEAM_KIND).unwrap_or(0),
+            age_limit: mem::u8_at(t + TEAM_AGE_LIMIT).unwrap_or(100),
+            own: t == c.team,
+            players,
+        });
+    }
+    Ok(out)
+}
+
 /// Seçili antrenman takımının (As Takım veya U18/U19/U21/B) kadrosunu döner.
 pub fn training_squad() -> Result<Vec<PlayerInfo>, String> {
     let c = chain()?;
