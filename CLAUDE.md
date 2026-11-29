@@ -1,80 +1,60 @@
-# FM27 Trainer: overdracht voor Claude
+# FM27 Training Assistant: geliştirici notları
 
-Lees dit eerst. Het vat alles samen wat in de eerste sessies (macOS, november 2026) is uitgezocht en gebouwd, zodat
-je op een Windows-pc verder kunt. De gebruiker (Sem) is Nederlandstalig: antwoord in het Nederlands, kort en concreet.
+Bu repo (`cilek14/fm27-trainer`), [SemHiel2003/fm27-trainer](https://github.com/SemHiel2003/fm27-trainer)'ın
+fork'udur (GPL-3.0, upstream kısımları MIT: `LICENSE-UPSTREAM-MIT`). Kullanıcı Türkçe konuşur: kısa ve somut
+Türkçe yanıt ver. Aşağıdaki "Upstream teknik notları" bölümü Sem'in Hollandaca devir notudur; bellek
+konumları, güvenlik kuralları ve ölçümler için referanstır, sürüm/issue/forum bilgileri fork için geçerli değildir.
 
-## Wat het is
+## Ne yapar
 
-Een Rust-app (egui) voor Football Manager 27:
+"No-cheat" antrenman asistanı (README: "Is it a cheat?"):
 
-1. **Tactical Effectiveness uitlezen.** Schermafbeelding van FM's *Breakdown*, OCR (Apple Vision / Windows.Media.Ocr),
-   taartmeters meten → 4 componenten + 17 key factors.
-2. **Training plannen** op de zwakste gebieden, met de 59 sessies en 99 presets uit FM27's eigen data.
-3. **Live in FM** (via een module): training in FM's kalender zetten en bijhouden (FM's assistent plant elke week de
-   komende 1–2 weken opnieuw in; de app zet ze terug), budget, blessures, schorsingen, moraal, **spelers direct
-   verkopen** aan en **kopen** van een andere club, en **tactisch begrip maximaliseren** (zoals FM's in-game editor).
+1. **Okur:** Tactical Effectiveness (4 bileşen + 17 faktör), kadro, kondisyon, fikstür. Kaynak sırası: BepInEx
+   köprüsünün yazdığı `bepinex-tactical-dump.json` → ekrandan okuma (Windows.Media.Ocr / Apple Vision) → dosya.
+2. **Planlar:** FM27'nin 59 seansıyla haftalık/sezonluk program; taktik stili, kamp modu, sezon öncesi yoğunluğu,
+   genç/rezerv takımlar (U18/U19/U21/U23/B) ve Akademi Gelişim Modu.
+3. **Uygular:** planı FM takvimine yazar, FM asistanının değişikliklerini geri alır (auto-keep); köprü üzerinden
+   bireysel yoğunluk, Additional Focus ve isteğe bağlı rol antrenmanı.
 
-Repo's (GitHub `SemHiel2003`):
-- `fm27-trainer`: **openbaar**, releases v0.2.0 (genotariseerde Mac-DMG + Windows-zip), v0.2.1, v0.2.2 (8 nov 2026) en v0.2.3 (9 nov 2026,
-  alleen Windows-zip via GitHub Actions, met de fixes voor de gebruikersmeldingen; de Mac-DMG komt van `./release.sh`
-  op de Mac en is voor 0.2.3 nog niet gemaakt). Daar níét zomaar naar pushen; de dev-repo
-  is er een voorouder van (fast-forward), en de release ontstaat door een tag `v*` naar de openbare repo te pushen (notes in
-  `docs/releases/<tag>.md`). Lokaal heet die remote `public`. Vaste downloadlinks (altijd de nieuwste release, voor de
-  downloadpagina's elders): `https://github.com/SemHiel2003/fm27-trainer/releases/latest/download/FM27-Trainer-Windows.zip`
-  en `.../FM27-Trainer-macOS.dmg` (de DMG heet sinds 0.2.2 zo, zonder versienummer; de versie staat in de app).
-- `fm27-trainer-dev`: **privé**, deze repo, met het nieuwste werk (verkopen, onderzoek biedingen, datumfix).
+Bütçe, transfer, moral, sakatlık, ceza ve tactical understanding yazan agent komutları (`set_finances`, `heal`,
+`lift_bans`, `inspire`, `sell`, `buy`, `max_understanding`) upstream'den kalmıştır; arayüz bunları **çağırmaz**.
+Uygulamaya bu tür bir yazma yolu ekleme.
 
-## Opbouw
+## Yapı
 
 ```
-app/                 de app (bin fm27-trainer): egui UI, OCR, planner, live-client
-  src/main.rs        CLI: analyze, year, agent '<json>', agent-serve, train [--write], start-fm
-  src/gui.rs         alle pagina's (Overzicht, Training, Planning, Club, Selectie, Verkopen, Instellingen)
-  src/live.rs        verbindingstoestand, achtergrondtaken, automatisch training bijhouden (elke 8 s)
-  src/live_training.rs  kalender lezen → plannen → per week schrijven
-  src/agent.rs       macOS: socket naar de module; Windows: roept fm27_agent::request rechtstreeks aan
-  src/planner.rs, model.rs, vision.rs, export.rs, theme.rs, i18n.rs (t!("nl", "en"))
-  src/labels.rs      de Breakdown-labels in alle 20 talen van FM (gegenereerd, tools/research/breakdown_labels.py)
-agent/               crate fm27-agent: de spellogica, gedeeld
-  src/lib.rs         dispatch van alle opdrachten (JSON); macOS: module in FM + socket-server
-  src/mem.rs         geheugen: macOS (Mach, eigen proces), Windows (ReadProcessMemory/WriteProcessMemory op fm.exe),
-                     tests (gesimuleerd geheugen)
-  src/rtti.rs        klassen herkennen: Itanium (clang/macOS) en MSVC (Windows)
-  src/game.rs        veldposities per platform (Layout MAC/WIN), builds (BUILDS), manager/club/selectie/training/undo
-  src/sell.rs        speler direct verkopen én kopen (één verhuisfunctie `relocate`), clubs zoeken, selectie van een club
-  src/understanding.rs  tactisch begrip (Tactical Understanding) per speler lezen en maximaliseren
-  src/tests.rs       hele flow tegen gesimuleerd FM-geheugen, beide indelingen; MSVC-RTTI tegen testdata/rtti_test.dll
-docs/TECHNICAL.md    architectuur en posities; docs/research/fm27-transfer-offers.md: onderzoek biedingen
-tools/research/      fmq.py (onderzoeksclient), offers.py, breakdown_labels.py (labels uit FM's languages.fmf),
-                     vision_regress.py (regressietest schermuitlezing: varianten van een opname, ook in andere talen)
+app/                 uygulama (bin fm27-trainer): egui arayüzü, OCR, planlayıcı, canlı istemci
+  src/main.rs        CLI: analyze, windows, year, agent '<json>', agent-serve, train [--write], start-fm
+  src/gui.rs         kabuk, ayarlar (Settings), Takım analizi / Takvim / Taktik / Ayarlar sayfaları
+  src/home.rs        "Bu hafta" ana ekranı
+  src/individual.rs  Oyuncular: kondisyon, darboğazlar, bireysel yoğunluk, Additional Focus, rol senkronu
+  src/history.rs     kulüp başına ölçüm geçmişi ve trend
+  src/live.rs        bağlantı durumu, arka plan görevleri, antrenmanı otomatik koruma
+  src/live_training.rs  takvimi oku → planla → hafta hafta yaz
+  src/planner.rs, model.rs, vision.rs, tactics.rs, export.rs, theme.rs, updater.rs (GitHub Releases)
+  src/i18n.rs        t!("nl", "en", "tr"); FR/IT/ES/DE için İngilizce metin anahtardır (i18n_*.rs)
+  src/labels.rs      Breakdown etiketleri, FM'nin 20 dilinde (tools/research/breakdown_labels.py ile üretilir)
+agent/               crate fm27-agent: oyun mantığı (macOS'ta FM içinde modül, Windows'ta fm.exe'yi dışarıdan okur)
+bridge/              C# BepInEx 6 IL2CPP eklentisi (FM27Trainer.Bridge.dll): kesin TE değerleri + bireysel antrenman komutları
+docs/                TECHNICAL.md, GUIDE.md, RELEASING.md, ui-redesign.md (arayüz planı, 7 faz tamamlandı)
+tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision_regress.py, breakdown_labels.py)
 ```
 
-Alle opdrachten van de module: `ping`, `club`, `squad`, `set_finances`, `heal`, `lift_bans`, `inspire`, `undo`,
-`game_date`, `training_weeks`, `set_week`, `clubs`, `club_squad`, `sell`, `buy`, `understanding`, `max_understanding` (met `dry_run`),
-`human_flags`, `set_human_flags`, `tactics`, `teams`, `select`,
-`allow_untested`, en voor onderzoek `chain`, `census`, `class_of`, `read`, `find_u16`, `find_bytes`, `find_ptr`, `write` (alleen
-met `expect`), `discover`. Zie `agent/src/lib.rs`.
+## Derleme ve test
 
-## Bouwen en testen op Windows
+- `cargo test -p fm27-agent` ve `cargo test -p fm27-trainer`. Agent testleri yalnızca macOS/Windows'ta çalışır
+  (Linux'ta 0 test). Linux'ta uygulamayı derlemek için pipewire geliştirme paketleri gerekir (xcap).
+- `cargo clippy -p fm27-trainer`: yeni uyarı ekleme.
+- Windows release exe'sinin konsolu yoktur; CLI için debug build ya da `agent-serve` kullan.
+- Ekran görüntüsü: `FM27_LANG=tr FM27_WINDOW=1320x880 FM27_PAGE=<home|overview|calendar|players|tactics|settings>
+  FM27_SNAPSHOT=<png>`. `FM27_SNAPSHOT` açıkken uygulama FM'ye hiçbir şey yazmaz. Demo verisi:
+  `FM27_DEMO_TEAMS`, `FM27_TEAMS_JSON`, `FM27_TACTICS_JSON`.
+- Sürüm: `docs/RELEASING.md` (sürümü `app/` ve `agent/` Cargo.toml'da artır, `v*` etiketi → GitHub Actions
+  Windows zip + macOS DMG + SHA256SUMS; köprü DLL'i elle yüklenir). Etiket/release yalnızca kullanıcı isterse.
 
-- Rust stable met de MSVC-toolchain (`rustup default stable-x86_64-pc-windows-msvc`) en Visual Studio Build Tools
-  (workload "Desktop development with C++").
-- `cargo test -p fm27-agent`: 12 tests, `cargo test -p fm27-trainer`: 3 tests (nagemaakte taartmeters); horen allemaal te slagen.
-- `cargo run -p fm27-trainer`: de app. `cargo build --release -p fm27-trainer` → `target\release\fm27-trainer.exe`
-  (statische C-runtime via `.cargo/config.toml`).
-- **De release-exe heeft geen console** (`windows_subsystem = "windows"`). Gebruik voor de CLI de debug-build:
-  `cargo run -p fm27-trainer -- agent "{\"cmd\":\"ping\"}"`. Voor scripts: `agent-serve` (stdin/stdout, werkt ook
-  met de release-exe), zie `tools/research/fmq.py`.
-- De Mac-DMG kan alleen op de Mac (`./release.sh`, Developer ID + notarisatie). Windows-zip: GitHub Actions
-  (`.github/workflows/release.yml`, bij een tag `v*` of handmatig met `platform=windows`).
-- Op deze pc (8 nov 2026 geïnstalleerd): rustup (`%USERPROFILE%\.cargo\bin`), VS Build Tools 2022 (MSVC 14.44,
-  SDK 10.0.26100) en Python 3.12 (`%LOCALAPPDATA%\Programs\Python\Python312`); beide mappen staan op het
-  gebruikers-PATH (een al open terminal ziet dat pas na een herstart). Python met `-X utf8` draaien, anders
-  struikelt de console over accenten in spelersnamen.
-- De agent-crate wordt ook in de debug-build geoptimaliseerd (`[profile.dev.package.fm27-agent]` in Cargo.toml):
-  zonder dat duurt een heap-scan ruim een minuut in plaats van 1,5 s.
+## Upstream teknik notları (Hollandaca, referans)
 
-## Hoe live werkt op Windows
+### Hoe live werkt op Windows
 
 - De app zoekt `fm.exe` (Toolhelp), opent het met `PROCESS_VM_READ | VM_WRITE | VM_OPERATION | QUERY_INFORMATION`
   en leest/schrijft van buitenaf. FM gewoon via Steam starten; geen module of injectie.
@@ -113,7 +93,7 @@ met `expect`), `discover`. Zie `agent/src/lib.rs`.
   (vbptr); de manager wordt via de staflijst gevonden. Een klasse opzoeken kost eenmalig ~1,5 s, een volledige
   heap-scan (3,5 GB) ~1,5 s in een release-build.
 
-## Versie 0.2.6 (13 nov 2026)
+### Versie 0.2.6 (13 nov 2026)
 
 - **Fork van arhxmmmmm** (`arhxmmmmm/forked-fm27-trainer`, MIT, gebaseerd op 0.2.3; sortitoutsi-post 78504 "Game Pass
   fix"): vier wijzigingen. (1) Manager zoeken via `HUMAN_NON_PLAYER_MANAGER` (gewone vtable op offset 0, lijst van
@@ -130,7 +110,7 @@ met `expect`), `discover`. Zie `agent/src/lib.rs`.
   Instellingen); Club, Selectie en Transfers met een verbonden FM zijn niet opnieuw bekeken.
 - `cargo test -p fm27-trainer`: nu 4 tests (9 met de tactiekhulp van 14 nov, 10 met de rusttest van 16 nov).
 
-## Versie 0.2.7 (16 nov 2026, uitgebracht) en open meldingen
+### Versie 0.2.7 (16 nov 2026, uitgebracht) en open meldingen
 
 - Uitgebracht op 16 nov 2026: tag `v0.2.7` op `origin` (openbaar), commit `c01d144`, Mac-DMG (genotariseerd, via
   `./release.sh` + `gh release upload`) en Windows-zip (GitHub Actions). Lokaal heet de openbare remote `origin`
@@ -146,7 +126,7 @@ met `expect`), `discover`. Zie `agent/src/lib.rs`.
 - Antwoordteksten voor forums: Engels, in een codeblok (geen citaatopmaak), zodat Sem ze kan kopiëren.
 - Sem's Obsidian-kluis staat in `/Users/semhiel/Documents/Obsidian/Sem` (projectnotitie `Projecten/FM27 Trainer.md`).
 
-## FM-update van 17 nov 2026 (Steam 26620374) en versie 0.2.8 (uitgebracht op 17 nov 2026)
+### FM-update van 17 nov 2026 (Steam 26620374) en versie 0.2.8 (uitgebracht op 17 nov 2026)
 
 - Uitgebracht: commit `e09460c`, tag `v0.2.8` op `origin` en `dev`, Mac-DMG (genotariseerd) en Windows-zip. GitHub #6
   beantwoord (open tot de melder bevestigt); sortitoutsi-post bijgewerkt (via de CKEditor-instantie op de
@@ -179,7 +159,7 @@ met `expect`), `discover`. Zie `agent/src/lib.rs`.
 - Open: Lajos Dijkstra (sortitoutsi, Windows, "latest version", verbindt niet; eerste melding van vóór de update).
   Op 17 nov om details gevraagd (Steam of Game Pass, save geladen, statusregel).
 
-## Mac-opname (13 nov 2026, uitgebracht in 0.2.7)
+### Mac-opname (13 nov 2026, uitgebracht in 0.2.7)
 
 - Melding van Sem: "No Football Manager window found" terwijl FM draaide. Oorzaak: xcap vraagt alleen vensters op
   die nu in beeld zijn (en slaat vensters zonder titel over, dus alles zonder Schermopname-toestemming). FM stond
@@ -190,7 +170,7 @@ met `expect`), `discover`. Zie `agent/src/lib.rs`.
 - `fm27-trainer analyze` (CLI) blijft op macOS 27.2 hangen in de Vision-OCR (wacht op een semafoor; de CLI heeft geen
   draaiende hoofdlus). In de app, waar de uitlezing op een achtergrondthread loopt, speelt dat niet. Niet opgelost.
 
-## Tactiekhulp en Tactical Effectiveness uit het geheugen (14 nov 2026, versie 0.2.7)
+### Tactiekhulp en Tactical Effectiveness uit het geheugen (14 nov 2026, versie 0.2.7)
 
 - **Tactiekhulp** (pagina Tactiek, `app/src/tactics.rs`, opdracht `tactics` in `agent/src/tactic.rs`, alleen lezen):
   per tactiek de elf plekken met rol met/zonder bal, van elke speler 15 positiecijfers en 47 attributen; de app
@@ -223,7 +203,7 @@ met `expect`), `discover`. Zie `agent/src/lib.rs`.
   kwam in een lopende wedstrijd van Sem terecht. Een opname van het FM-venster maken kan wel zonder iets aan te
   raken (`fm27-trainer windows <png>`).
 
-## Meer managers, andere teams en rustniveau (16 nov 2026, uitgebracht in 0.2.7)
+### Meer managers, andere teams en rustniveau (16 nov 2026, uitgebracht in 0.2.7)
 
 - Aanleiding: sortitoutsi-reacties ("tweede team leest de meters goed uit maar zet de training niet", "doet hij
   ook de jeugdteams?", "verschillende rustniveaus"). De app nam altijd de **eerste** menselijke manager met een
@@ -244,7 +224,7 @@ met `expect`), `discover`. Zie `agent/src/lib.rs`.
   undo) en een plannertest. **Niet live getest**: of FM voor een jeugd- of B-team een eigen weeklijst bijhoudt,
   is niet gemeten. Er is één set uitgelezen waarden; die wordt niet per team bewaard.
 
-## Intel-Mac start niet (GitHub #5, 16 nov 2026, uitgebracht in 0.2.7)
+### Intel-Mac start niet (GitHub #5, 16 nov 2026, uitgebracht in 0.2.7)
 
 - 0.2.6 crashte bij het starten op een Intel-Mac (macOS 15): `Library not loaded: @rpath/libswiftCoreMedia.dylib`,
   `no LC_RPATH's found`. Nagekeken op de uitgebrachte DMG: alleen de x86_64-helft had die koppeling (via xcap →
@@ -252,7 +232,7 @@ met `expect`), `discover`. Zie `agent/src/lib.rs`.
   (`app/Cargo.toml`); de Mac heeft zijn eigen opname. De Intel-build heeft geen Swift-koppeling meer en start
   onder Rosetta (`arch -x86_64 … help`). Niet op een echte Intel-Mac getest.
 
-## Veiligheidsregels (altijd)
+### Veiligheidsregels (altijd)
 
 - Schrijven alleen via `write_checked`/`Patch`: eerst controleren dat het geheugen nog precies is wat je verwacht,
   daarna teruglezen. Elke wijziging met undo (`Change` in game.rs; geld als verschil).
@@ -264,7 +244,7 @@ met `expect`), `discover`. Zie `agent/src/lib.rs`.
   Dit project is MIT.
 - Niet naar de openbare repo pushen of releasen zonder het te vragen.
 
-## Posities (Steam-build 26340721)
+### Posities (Steam-build 26340721)
 
 Spelers en staf verschillen per platform; clubs, financiën, contracten, teams, blessures en schorsingen niet.
 
@@ -340,7 +320,7 @@ schrijft wat gezakt is. Het trainingsblok van TRAINING_MANAGER per team (zie bov
 dit níét. Disassembleren kan met capstone (`pip install capstone`) op code die
 via `read` uit fm.exe komt; game_plugin.dll ligt op Windows ingepakt op schijf maar uitgepakt in het geheugen.
 
-## Wat is getest, waar
+### Wat is getest, waar
 
 | | macOS (live, Ajax-save) | Windows |
 |---|---|---|
@@ -360,7 +340,7 @@ terug ✅; `heal` zonder geblesseerden (niets te doen); `sell`/`buy`/`max_unders
 op de nieuwe builds: **nog niet live getest**. Dezelfde reeks is herhaald met de release-binaries van 0.2.4; de
 opdracht `discover` vond daar in 64 ms exact de adressen van het profiel (`same: true`).
 
-## Taak 1: Windows live controleren — gedaan (8 nov 2026)
+### Taak 1: Windows live controleren — gedaan (8 nov 2026)
 
 Alle stappen hieronder zijn op Steam-build 26340721 doorlopen en groen: lezen klopte met FM (club, saldo, budgetten,
 datum, selectie, kalender), en `set_finances`, `inspire`, `heal`, `set_week` en `sell` (dry run én één echte
@@ -389,7 +369,7 @@ nodig `TB_WEEKS` per platform maken), werk docs/TECHNICAL.md en de README bij, e
 Gaat iets mis: kijk met `census`, `describe`, `refs` waar het verschilt; vergelijk met FMLibreEditor's
 `profiles/fm27/layout.toml`.
 
-## Taak 2: transferbiedingen (zie docs/research/fm27-transfer-offers.md)
+### Taak 2: transferbiedingen (zie docs/research/fm27-transfer-offers.md)
 
 De wens van de gebruiker: in de app zeggen "verkoop speler X aan club Y voor Z" en dan komt er in FM een **echt bod**.
 
@@ -409,7 +389,7 @@ Opties, met de gebruiker gekozen route nog open:
 FM27 gebruikt nepnamen voor clubs zonder licentie: AC Milan = **Casciavit Milano** (UID 1099), Inter =
 **Blu-neri Milano** (UID 1135). Handig voor het zoekveld in de app (aliassen?).
 
-## Schermuitlezing (Breakdown) op Windows, gemeten 8 nov 2026
+### Schermuitlezing (Breakdown) op Windows, gemeten 8 nov 2026
 
 - Elke taartmeter heeft **10 segmenten**, gevuld met de klok mee vanaf 12 uur; het lege deel is **bijna wit**
   (s < 0,25, v > 0,66), de spaken zijn ook licht, de achtergrond van een gemarkeerde rij is middelgrijs
@@ -462,20 +442,3 @@ FM27 gebruikt nepnamen voor clubs zonder licentie: AC Milan = **Casciavit Milano
   (die uitvoer is gelijk aan `last-analysis.txt`). Hulpscripts om
   pixels te bekijken stonden in de scratchpad van de sessie (pie_debug.py, montage.py); zo nodig opnieuw maken
   met Pillow (`python -m pip install --user pillow`).
-
-## Overig
-
-- Ondertekenen Mac: Developer ID "Sem Hiel (SFV4V5SHM4)", notarytool-profiel `fm27-notary` (alleen op de Mac).
-- De Windows-exe is niet ondertekend (SmartScreen: "Meer info → Toch uitvoeren").
-- Testhulpen GUI: `FM27_PAGE=training|planning|club|squad|sell|settings`, `FM27_LANG=nl|en`,
-  `FM27_SNAPSHOT=pad.png` (schermafbeelding van het eigen venster, dan afsluiten), `FM27_WINDOW=1320x1000`.
-  Met `FM27_SNAPSHOT` slaat de app het automatisch bijhouden van training over (sinds 8 nov 2026): een testopname
-  schrijft nooit in FM. Zonder die variabele schrijft een gestarte app met "automatisch bijhouden" aan binnen
-  enkele seconden het trainingsplan in FM; houd daar rekening mee bij tests tegen een echte save.
-
-## Donaties (17 nov 2026)
-
-- Ko-fi-pagina van Sem: `https://ko-fi.com/semhiel` (PayPal/Stripe op 17 nov nog niet gekoppeld). De link staat in
-  `.github/FUNDING.yml`, de README ("Support"), de sortitoutsi-post (kopje "Support" boven "Credits") en in de app
-  (Instellingen → "Steun de ontwikkeling", `DONATE_URL` in `app/src/gui.rs`; komt mee in de versie ná 0.2.8).
-  In sortitoutsi's voorwaarden stond niets over donatielinks.

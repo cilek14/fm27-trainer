@@ -19,46 +19,11 @@ struct Snapshot {
     club: Option<Value>,
     squad: Option<Vec<Value>>,
     understanding: Option<Value>,
-    /// uitkomst van het op 100 % houden, als er iets teruggezet is
-    kept: Option<Value>,
     human_flags: Option<Value>,
     teams: Option<Value>,
     message: String,
     error: bool,
     untested: Option<bool>,
-}
-
-/// Wat de verkooppagina bijhoudt.
-#[derive(Default)]
-pub struct SellState {
-    pub player: Option<u32>,
-    pub query: String,
-    /// de zoekopdracht waarvoor `clubs` geldt
-    pub searched: String,
-    pub clubs: Vec<Value>,
-    pub club: Option<(u32, String)>,
-    pub fee_input: String,
-    pub wage_input: String,
-    /// uitkomst van de controle, met de (speler, club, som, salaris) waarvoor hij geldt
-    pub plan: Option<(Value, (u32, u32, i64, Option<i64>))>,
-    pub status: String,
-    pub error: bool,
-    /// kopen in plaats van verkopen
-    pub buy: bool,
-    /// de selectie van de gekozen club (om iemand te kopen) en voor welke club die geldt
-    pub buy_squad: Vec<Value>,
-    pub squad_club: Option<u32>,
-    pub buy_player: Option<u32>,
-}
-
-#[derive(Clone, Copy)]
-enum Aux {
-    Clubs,
-    Plan((u32, u32, i64, Option<i64>)),
-    Sale,
-    Squad,
-    BuyPlan((u32, u32, i64, Option<i64>)),
-    Buy,
 }
 
 /// Regel in het logboek van de trainingspagina.
@@ -103,15 +68,10 @@ pub struct LiveState {
     pub status_error: bool,
     pub train_status: String,
     pub train_error: bool,
-    pub transfer_input: String,
-    pub wage_input: String,
     /// Aanpassen op een FM-build die nog niet live getest is (instelling van de gebruiker).
     pub allow_untested: bool,
-    /// Tactisch begrip op 100 % houden (instelling van de gebruiker).
-    pub keep_understanding: bool,
     /// De build van FM is niet getest: de module staat op alleen lezen (tenzij toegestaan).
     pub untested_build: bool,
-    pub sell: SellState,
     /// tactieken en attributen van de selectie, voor de tactiekhulp (op verzoek opgehaald)
     pub tactics: Option<crate::tactics::Data>,
     pub tactics_error: String,
@@ -122,7 +82,6 @@ pub struct LiveState {
     /// Altyapı takımlarında Akademi Gelişim Modu (gelişim seansları + genç oyuncular için çift yoğunluk).
     pub youth_dev_mode: bool,
     tactics_rx: Option<mpsc::Receiver<Result<Value, String>>>,
-    aux_rx: Option<mpsc::Receiver<(Aux, Result<Value, String>)>>,
     rx: Option<mpsc::Receiver<Snapshot>>,
     train_rx: Option<mpsc::Receiver<(bool, bool, Result<Outcome, String>)>>,
     last_auto: Option<Instant>,
@@ -149,19 +108,14 @@ impl Default for LiveState {
             status_error: false,
             train_status: String::new(),
             train_error: false,
-            transfer_input: String::new(),
-            wage_input: String::new(),
             allow_untested: false,
-            keep_understanding: false,
             untested_build: false,
-            sell: SellState::default(),
             tactics: None,
             tactics_error: String::new(),
             teams: None,
             choice: (None, None),
             youth_dev_mode: true,
             tactics_rx: None,
-            aux_rx: None,
             rx: None,
             train_rx: None,
             last_auto: None,
@@ -210,67 +164,6 @@ fn short_result(v: &Value) -> String {
 impl LiveState {
     pub fn busy(&self) -> bool {
         self.rx.is_some() || self.train_rx.is_some()
-    }
-
-    /// Loopt er een zoek-, controle- of verkoopopdracht?
-    pub fn sell_busy(&self) -> bool {
-        self.aux_rx.is_some()
-    }
-
-    fn aux(&mut self, ctx: &egui::Context, kind: Aux, req: Value) {
-        if self.aux_rx.is_some() {
-            return;
-        }
-        let (tx, rx) = mpsc::channel();
-        let ctx2 = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send((kind, agent::request(req).map_err(|e| format!("{e:#}"))));
-            ctx2.request_repaint();
-        });
-        self.aux_rx = Some(rx);
-    }
-
-    /// Clubs zoeken op naam.
-    pub fn search_clubs(&mut self, ctx: &egui::Context) {
-        let q = self.sell.query.trim().to_string();
-        self.sell.searched = q.clone();
-        self.aux(ctx, Aux::Clubs, json!({"cmd": "clubs", "query": q, "limit": 12}));
-    }
-
-    /// Controleren (er wordt niets geschreven).
-    pub fn plan_sale(&mut self, ctx: &egui::Context, uid: u32, club: u32, fee: i64, wage: Option<i64>) {
-        self.sell.plan = None;
-        self.sell.status = t!("Controleren…", "Checking…").into();
-        self.sell.error = false;
-        self.aux(ctx, Aux::Plan((uid, club, fee, wage)), json!({"cmd": "sell", "uid": uid, "club": club, "fee": fee, "wage": wage, "dry_run": true}));
-    }
-
-    pub fn sell_now(&mut self, ctx: &egui::Context, uid: u32, club: u32, fee: i64, wage: Option<i64>) {
-        self.sell.status = t!("Verkopen…", "Selling…").into();
-        self.sell.error = false;
-        self.aux(ctx, Aux::Sale, json!({"cmd": "sell", "uid": uid, "club": club, "fee": fee, "wage": wage}));
-    }
-
-    /// De selectie van een andere club ophalen, om daar iemand uit te kopen.
-    pub fn load_club_squad(&mut self, ctx: &egui::Context, club: u32) {
-        self.sell.squad_club = Some(club);
-        self.sell.buy_squad.clear();
-        self.sell.buy_player = None;
-        self.aux(ctx, Aux::Squad, json!({"cmd": "club_squad", "club": club}));
-    }
-
-    /// Een aankoop controleren (er wordt niets geschreven).
-    pub fn plan_buy(&mut self, ctx: &egui::Context, uid: u32, club: u32, fee: i64, wage: Option<i64>) {
-        self.sell.plan = None;
-        self.sell.status = t!("Controleren…", "Checking…").into();
-        self.sell.error = false;
-        self.aux(ctx, Aux::BuyPlan((uid, club, fee, wage)), json!({"cmd": "buy", "uid": uid, "club": club, "fee": fee, "wage": wage, "dry_run": true}));
-    }
-
-    pub fn buy_now(&mut self, ctx: &egui::Context, uid: u32, club: u32, fee: i64, wage: Option<i64>) {
-        self.sell.status = t!("Kopen…", "Buying…").into();
-        self.sell.error = false;
-        self.aux(ctx, Aux::Buy, json!({"cmd": "buy", "uid": uid, "club": club, "fee": fee, "wage": wage}));
     }
 
     /// De tactieken en de attributen van de selectie ophalen (alleen lezen).
@@ -370,8 +263,6 @@ impl LiveState {
         let label = label.to_string();
         let allow = self.allow_untested;
         let choice = self.effective_choice();
-        // een testopname (FM27_SNAPSHOT) mag nooit iets in FM veranderen
-        let keep = self.keep_understanding && std::env::var_os("FM27_SNAPSHOT").is_none();
         std::thread::spawn(move || {
             let mut snap = Snapshot::default();
             // eerst de keuze van de gebruiker doorgeven (oudere modules kennen dit niet: geen probleem)
@@ -401,15 +292,6 @@ impl LiveState {
                     .or_else(|_| agent::request(json!({"cmd": "squad"})))
                 {
                     snap.squad = Some(a);
-                }
-                // op 100 % houden: de module schrijft alleen wat gezakt is (op een niet-geteste build
-                // weigert hij, dat is dan al gemeld)
-                if keep {
-                    if let Ok(r) = agent::request(json!({"cmd": "max_understanding"})) {
-                        if r.get("players").and_then(|v| v.as_u64()).unwrap_or(0) > 0 {
-                            snap.kept = Some(r);
-                        }
-                    }
                 }
                 if let Ok(u) = agent::request(json!({"cmd": "understanding"})) {
                     snap.understanding = Some(u);
@@ -507,19 +389,6 @@ impl LiveState {
                 if self.connected {
                     self.teams = s.teams;
                 }
-                if let Some(r) = s.kept {
-                    let n = r.get("players").and_then(|v| v.as_u64()).unwrap_or(0);
-                    let text = t!(
-                        format!("Tactisch begrip teruggezet naar 100 % voor {n} spelers (FM had het laten zakken)."),
-                        format!("Tactical understanding put back to 100% for {n} players (FM had let it drop).")
-                    );
-                    self.log.insert(0, LogEntry { at: chrono::Local::now(), text: text.clone(), auto: true });
-                    self.log.truncate(40);
-                    if s.message.is_empty() {
-                        self.status = text;
-                        self.status_error = false;
-                    }
-                }
                 if let Some(u) = s.untested {
                     self.untested_build = u;
                 }
@@ -538,50 +407,6 @@ impl LiveState {
                         self.tactics_error.clear();
                     }
                     Err(e) => self.tactics_error = e,
-                }
-            }
-        }
-        if let Some(rx) = &self.aux_rx {
-            if let Ok((kind, r)) = rx.try_recv() {
-                self.aux_rx = None;
-                match (kind, r) {
-                    (Aux::Clubs, Ok(Value::Array(a))) => self.sell.clubs = a,
-                    (Aux::Clubs, Ok(_)) => self.sell.clubs.clear(),
-                    (Aux::Squad, Ok(Value::Array(a))) => self.sell.buy_squad = a,
-                    (Aux::Squad, Ok(_)) => self.sell.buy_squad.clear(),
-                    (Aux::Plan(key), Ok(v)) | (Aux::BuyPlan(key), Ok(v)) => {
-                        self.sell.status.clear();
-                        self.sell.plan = Some((v, key));
-                    }
-                    (Aux::Buy, Ok(v)) => {
-                        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("?").to_string();
-                        self.sell.status = t!(
-                            format!("{} is gekocht van {} en staat in je selectie. Klopt er iets niet? Gebruik Ongedaan maken voordat je opslaat.", s("player"), s("from")),
-                            format!("{} has been bought from {} and is in your squad. Something wrong? Use Undo before you save.", s("player"), s("from"))
-                        );
-                        self.sell.error = false;
-                        self.sell.plan = None;
-                        self.sell.buy_player = None;
-                        if let Some(c) = self.sell.squad_club {
-                            self.load_club_squad(ctx, c);
-                        }
-                        self.refresh(ctx, "", None);
-                    }
-                    (Aux::Sale, Ok(v)) => {
-                        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("?").to_string();
-                        self.sell.status = t!(
-                            format!("{} is verkocht aan {}. Klopt er iets niet? Gebruik Ongedaan maken voordat je opslaat.", s("player"), s("to")),
-                            format!("{} has been sold to {}. Something wrong? Use Undo before you save.", s("player"), s("to"))
-                        );
-                        self.sell.error = false;
-                        self.sell.plan = None;
-                        self.sell.player = None;
-                        self.refresh(ctx, "", None);
-                    }
-                    (_, Err(e)) => {
-                        self.sell.status = e;
-                        self.sell.error = true;
-                    }
                 }
             }
         }
