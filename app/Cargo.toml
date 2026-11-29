@@ -43,6 +43,8 @@ objc2-vision = { version = "0.3.2", default-features = false, features = [
 [target.'cfg(windows)'.dependencies]
 # de spellogica van de module; op Windows leest de app fm.exe van buitenaf
 fm27-agent = { path = "../agent" }
+# kurulum sihirbazı: FM27 klasörü seçme penceresi
+rfd = "0.15"
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu"] }
 windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_System_Registry", "Win32_System_WinRT"] }
 

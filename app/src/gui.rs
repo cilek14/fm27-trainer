@@ -593,7 +593,8 @@ impl App {
             image_path: String::new(),
             show_file: false,
             edit_mode: false,
-            show_setup: std::env::var_os("FM27_SETUP").is_some(),
+            // Setup.exe uygulamayı `--setup` ile açar
+            show_setup: std::env::var_os("FM27_SETUP").is_some() || std::env::args().any(|a| a == "--setup"),
             plan_tab: if season_page { PlanTab::Season } else { PlanTab::Week },
             factor_sort: FactorSort::ByScore,
             week_start: monday.format("%Y-%m-%d").to_string(),
@@ -701,9 +702,20 @@ impl App {
         let connected = self.live.connected;
         let fm_closed = self.bridge_prev_connected && !connected;
         self.bridge_prev_connected = connected;
-        if self.bridge.is_none() || fm_closed {
+        let first = self.bridge.is_none();
+        if first || fm_closed {
             self.refresh_bridge();
             self.apply_bridge_auto();
+        }
+        // ilk açılışta köprü hâlâ kurulu değil ya da eskiyse kurulum ekranını göster
+        #[cfg(windows)]
+        if first
+            && std::env::var_os("FM27_SNAPSHOT").is_none()
+            && self.bridge.as_ref().is_some_and(|v| {
+                matches!(v.inspection.state, crate::bridge_install::BridgeState::NotInstalled | crate::bridge_install::BridgeState::Outdated { .. })
+            })
+        {
+            self.show_setup = true;
         }
     }
 
@@ -734,6 +746,157 @@ impl App {
             return;
         }
         self.install_bridge_now();
+    }
+
+    /// "Oyun eklentisi" kartı: kurulum ekranında (`step` = adım numarası) ve Ayarlar'da (`None`).
+    fn render_bridge_card(&mut self, ui: &mut Ui, step: Option<u8>) {
+        use crate::bridge_install::{BridgeState, FmSource};
+        if self.bridge.is_none() {
+            self.refresh_bridge();
+        }
+        let Some(v) = self.bridge.clone() else { return };
+        let done = v.inspection.state == BridgeState::UpToDate && v.selected_dir().is_some();
+        let (mut pick, mut select, mut do_install, mut recheck) = (false, None::<usize>, false, false);
+        let mut body = |ui: &mut Ui| {
+            ui.add(
+                egui::Label::new(theme::dim(t!(
+                    "De brug leest Tactical Effectiveness en training uit FM27. De app installeert en werkt hem zelf bij.",
+                    "The bridge reads Tactical Effectiveness and training from FM27. The app installs and updates it for you.",
+                    "Köprü (bridge), Taktiksel Verimlilik'i ve antrenmanı FM27'den okur. Uygulama onu kendisi kurar ve günceller."
+                )))
+                .wrap(),
+            );
+            ui.add_space(6.0);
+            if v.installs.is_empty() {
+                ui.label(theme::label_strong(t!("FM27 niet gevonden.", "FM27 not found.", "FM27 bulunamadı.")));
+                if theme::small_button(ui, t!("FM27-map kiezen", "Choose FM27 folder", "FM klasörünü seç"), true).clicked() {
+                    pick = true;
+                }
+                return;
+            }
+            let src = |s: FmSource| match s {
+                FmSource::Running => t!("actief", "running", "çalışıyor"),
+                FmSource::Steam => "Steam",
+                FmSource::GamePass => "Game Pass",
+                FmSource::Saved => t!("gekozen", "chosen", "seçilen"),
+            };
+            if v.installs.len() > 1 {
+                let cur = &v.installs[v.selected];
+                egui::ComboBox::from_id_salt("bridge_fm_dir")
+                    .selected_text(format!("{} ({})", cur.dir.display(), src(cur.source)))
+                    .show_ui(ui, |ui| {
+                        for (i, inst) in v.installs.iter().enumerate() {
+                            if ui.selectable_label(i == v.selected, format!("{} ({})", inst.dir.display(), src(inst.source))).clicked() && i != v.selected {
+                                select = Some(i);
+                            }
+                        }
+                    });
+            } else {
+                let cur = &v.installs[0];
+                ui.label(theme::faint(format!("{} ({})", cur.dir.display(), src(cur.source))));
+            }
+            ui.add_space(4.0);
+            let readme = if crate::i18n::is_tr() {
+                "https://github.com/cilek14/fm27-trainer/blob/main/README.tr.md#kurulum"
+            } else {
+                "https://github.com/cilek14/fm27-trainer/blob/main/README.md#install"
+            };
+            match &v.inspection.state {
+                BridgeState::NoBepInEx => {
+                    ui.add(
+                        egui::Label::new(theme::label_strong(t!(
+                            "BepInEx 6 (IL2CPP) is niet geïnstalleerd in deze FM27-map. Installeer het eerst; daarna zet de app de brug er zelf in.",
+                            "BepInEx 6 (IL2CPP) is not installed in this FM27 folder. Install it first; the app then adds the bridge by itself.",
+                            "Bu FM27 klasöründe BepInEx 6 (IL2CPP) kurulu değil. Önce onu kurun; uygulama köprüyü sonra kendisi ekler."
+                        )))
+                        .wrap(),
+                    );
+                    ui.hyperlink_to(t!("Installatie-instructies", "Install instructions", "Kurulum talimatı"), readme);
+                }
+                BridgeState::UpToDate => {
+                    ui.horizontal(|ui| {
+                        ui.label(theme::ic(icon::CHECK_CIRCLE).color(theme::SUCCESS).size(14.0));
+                        ui.label(theme::label_strong(t!("Geïnstalleerd en actueel.", "Installed and up to date.", "Kurulu ve güncel.")));
+                    });
+                }
+                st @ (BridgeState::NotInstalled | BridgeState::Outdated { .. }) => {
+                    let outdated = matches!(st, BridgeState::Outdated { .. });
+                    ui.label(theme::label_strong(if outdated {
+                        t!("Er is een nieuwere versie.", "A newer version is available.", "Daha yeni bir sürüm var.")
+                    } else {
+                        t!("Nog niet geïnstalleerd.", "Not installed yet.", "Henüz kurulu değil.")
+                    }));
+                    if v.fm_running {
+                        ui.label(theme::dim(t!(
+                            "Sluit FM27; daarna wordt hij geïnstalleerd.",
+                            "Close FM27; it will be installed then.",
+                            "FM27'yi kapatınca kurulacak."
+                        )));
+                    }
+                    let lbl = if outdated { t!("Bijwerken", "Update", "Güncelle") } else { t!("Installeren", "Install", "Kur") };
+                    if theme::small_button(ui, lbl, !v.fm_running).clicked() {
+                        do_install = true;
+                    }
+                }
+            }
+            if !v.inspection.strays.is_empty() {
+                ui.label(theme::dim(t!(
+                    format!("{} oude kopie(ën) elders in plugins worden uitgeschakeld (.disabled).", v.inspection.strays.len()),
+                    format!("{} old cop(ies) elsewhere in plugins will be disabled (.disabled).", v.inspection.strays.len()),
+                    format!("plugins içinde başka yerdeki {} eski kopya devre dışı bırakılacak (.disabled).", v.inspection.strays.len())
+                )));
+            }
+            if let Some(e) = &v.last_error {
+                ui.add(egui::Label::new(RichText::new(e).size(12.5).color(theme::DANGER)).wrap());
+            }
+            ui.horizontal(|ui| {
+                if theme::small_button(ui, t!("Opnieuw controleren", "Check again", "Yeniden kontrol et"), true).clicked() {
+                    recheck = true;
+                }
+                if theme::small_button(ui, t!("Andere map…", "Other folder…", "Başka klasör…"), true).clicked() {
+                    pick = true;
+                }
+            });
+        };
+        let title = t!("Spelplugin (brug)", "Game plugin (bridge)", "Oyun eklentisi (köprü)");
+        match step {
+            Some(n) => theme::step_card_status(ui, n, done, icon::PLUGS, title, body),
+            None => theme::card(ui, |ui| {
+                ui.label(theme::h2(title));
+                ui.add_space(4.0);
+                body(ui);
+            }),
+        }
+        #[cfg(windows)]
+        if pick && let Some(dir) = rfd::FileDialog::new().pick_folder() {
+            if crate::bridge_install::is_fm_dir(&dir) {
+                self.settings.fm_dir = Some(dir);
+                self.save_settings();
+                recheck = true;
+            } else {
+                self.set_status(
+                    t!(
+                        "Dat is geen FM27-map (fm.exe en fm_Data ontbreken).",
+                        "That is not an FM27 folder (fm.exe and fm_Data are missing).",
+                        "Bu bir FM27 klasörü değil (fm.exe ve fm_Data yok)."
+                    ),
+                    true,
+                );
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = pick;
+        if let Some(i) = select {
+            self.settings.fm_dir = v.installs.get(i).map(|x| x.dir.clone());
+            self.save_settings();
+            recheck = true;
+        }
+        if recheck {
+            self.refresh_bridge();
+        }
+        if do_install {
+            self.install_bridge_now();
+        }
     }
 
     /// Seçili FM klasörüne gömülü bridge'i kurar ve durumu tazeler.
@@ -1199,7 +1362,7 @@ impl App {
             let draw_step1 = |ui: &mut Ui, trigger_start: &mut bool, trigger_reconnect: &mut bool| {
                 theme::step_card_status(
                     ui,
-                    1,
+                    2,
                     step1_done,
                     icon::PLAY,
                     t!("Start FM27", "Start FM27", "FM27'yi başlat"),
@@ -1242,7 +1405,7 @@ impl App {
             let draw_step2 = |ui: &mut Ui| {
                 theme::step_card_status(
                     ui,
-                    2,
+                    3,
                     step2_done,
                     icon::FOLDER_OPEN,
                     t!("Laad je save", "Load your save", "Kariyerini yükle"),
@@ -1261,7 +1424,7 @@ impl App {
             let draw_step3 = |ui: &mut Ui, trigger_refresh: &mut bool| {
                 theme::step_card_status(
                     ui,
-                    3,
+                    4,
                     step3_done,
                     icon::GAUGE,
                     t!("Gegevens lezen", "Read data", "Verileri oku"),
@@ -1283,6 +1446,10 @@ impl App {
                     },
                 );
             };
+            if cfg!(windows) {
+                self.render_bridge_card(ui, Some(1));
+                ui.add_space(8.0);
+            }
             if ui.available_width() >= 900.0 {
                 ui.columns(3, |cols| {
                     draw_step1(&mut cols[0], &mut trigger_start, &mut trigger_reconnect);
@@ -3355,6 +3522,28 @@ impl App {
                     *dirty |= theme::toggle(ui, &mut app.settings.auto_update).changed();
                 },
             );
+
+            if cfg!(windows) {
+                theme::setting_row_tip(
+                    ui,
+                    t!("Spelplugin automatisch bijwerken", "Update the game plugin automatically", "Oyun eklentisini otomatik güncelle"),
+                    Some(t!(
+                        "Werkt de brug bij als FM27 dicht is",
+                        "Updates the bridge while FM27 is closed",
+                        "FM27 kapalıyken köprüyü günceller"
+                    )),
+                    Some(t!(
+                        "Uitzetten als je bewust een andere brug-DLL gebruikt",
+                        "Turn off if you deliberately use a different bridge DLL",
+                        "Bilerek farklı bir köprü DLL'i kullanıyorsanız kapatın"
+                    )),
+                    false,
+                    |ui| {
+                        *dirty |= theme::toggle(ui, &mut app.settings.auto_update_bridge).changed();
+                    },
+                );
+                app.render_bridge_card(ui, None);
+            }
 
             match &app.updater.status {
                 UpdateStatus::Error(err) => {
