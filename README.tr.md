@@ -91,12 +91,12 @@ Oluşturulan haftalık programı tek tıkla FM27 takvimine yazın ve **Otomatik 
 
 ### Windows (10 / 11)
 
-1. [**FM27-Training-Assistant-Windows.zip**](https://github.com/cilek14/fm27-trainer/releases/latest/download/FM27-Training-Assistant-Windows.zip) dosyasını indirin, istediğiniz klasöre çıkarın ve **`FM27 Training Assistant.exe`** dosyasını çalıştırın (kurulum gerektirmez).
-2. *(Önerilen — isteğe bağlı oyun eklentisi `v0.9.1`)* Oyununuzda **BepInEx 6 (Unity IL2CPP)** kuruluysa [son sürüm sayfasından](https://github.com/cilek14/fm27-trainer/releases/latest) **`FM27Trainer.Bridge.dll`** dosyasını indirin, `<FM27 klasörü>\BepInEx\plugins\FM27Trainer.Bridge\` içine kopyalayın ve FM27'yi yeniden başlatın.
-3. FM27'de kariyerinizi açın — uygulama oyuna otomatik bağlanır:
-   - Faktör skorlarının ve oyuncu darboğazlarının okunması için oyunda **Taktiksel Verimlilik** ekranını bir kez açın.
-   - **Ek Odak** veya rol eğitimi göndermeden önce FM27'de **Bireysel Antrenman** sekmesini bir kez açın.
+1. [**FM27-Training-Assistant-Setup.exe**](https://github.com/cilek14/fm27-trainer/releases/latest/download/FM27-Training-Assistant-Setup.exe) dosyasını indirip çalıştırın. Uygulamayı yönetici izni istemeden kullanıcınıza kurar, Başlat menüsüne kısayol ekler ve uygulamayı açar.
+2. *(Önerilen — oyun eklentisi)* FM27'de **BepInEx 6 (Unity IL2CPP)** kuruluysa uygulama FM27 klasörünüzü (Steam veya Game Pass) bulur ve oyun eklentisini (`FM27Trainer.Bridge.dll`) kendisi kurar; önce FM27'yi kapatın. Her uygulama güncellemesinde eklentiyi de günceller. BepInEx yoksa bunu söyler ve bu talimata bağlantı verir.
+3. FM27'de kariyerinizi açın — uygulama oyuna otomatik bağlanır ve Taktiksel Verimlilik ile bireysel antrenmanı o ekranları açmadan okur.
 
+> Kurulum istemiyorsanız [**FM27-Training-Assistant-Windows.zip**](https://github.com/cilek14/fm27-trainer/releases/latest/download/FM27-Training-Assistant-Windows.zip) aynı uygulamanın taşınabilir hâlidir; oyun eklentisini aynı şekilde kurar.
+> Uygulama kod imzalı olmadığı için Windows SmartScreen uyarı verebilir: **Ek bilgi → Yine de çalıştır** deyin.
 > Oyun eklentisi kurulu olmasa bile Takım analizi Windows ekran tanıma desteğiyle çalışmaya devam eder.
 
 ### macOS (13+ Ventura ve üzeri — Apple Silicon & Intel Universal)
@@ -129,7 +129,7 @@ FM27 yeni bir güncelleme aldığında ve uygulama bellek yapısını doğrulaya
 
 1. **FM27 açık** ve bir **kariyer kaydı yüklenmiş** mi (ana menüde değil)?
 2. Oyunda **Taktiksel Verimlilik** döküm ekranı en az bir kez açıldı mı?
-3. Windows'ta oyun eklentisini kullanıyorsanız **`FM27Trainer.Bridge.dll`** (`v0.9.1`) dosyasının `<FM27 klasörü>\BepInEx\plugins\FM27Trainer.Bridge\` klasöründe olduğundan ve kopyaladıktan sonra FM27'nin yeniden başlatıldığından emin olun.
+3. Windows'ta oyun eklentisini kullanıyorsanız **Ayarlar → Oyun eklentisi** kartına (ya da bağlanma adımlarına) bakın: FM27 klasörünü, BepInEx'in kurulu olup olmadığını ve eklentinin güncel olup olmadığını gösterir. Uygulamanın kurabilmesi ya da güncelleyebilmesi için FM27'yi kapatın, sonra FM27'yi yeniden başlatın.
 4. Altyapı/rezerv takımlar (`U18/U19/U21/U23/B`) için takvim okumak/yazmak adına FM27'de **Personel → Sorumluluklar** altından ilgili takımın antrenman kontrolünü üstlenmeniz gerekir.
 
 ### Hata bildirirken gönderilecek dosyalar
@@ -213,7 +213,7 @@ dotnet build bridge/FM27Trainer.Bridge.csproj -c Release -p:FM27Dir="FM27_YOLU"
 |---|---|
 | `app/` | Masaüstü arayüzü: planlayıcı, takvim, gelişim grafiği, oyuncular ve taktik ekranları |
 | `agent/` | Salt-okunur FM27 bellek okuyucu + yapısal doğrulamalı antrenman takvimi yazıcı |
-| `bridge/` | İsteğe bağlı BepInEx 6 IL2CPP eklentisi (`v0.9.1`): kesin taktik verisi + yoğunluk/odak/rol olayları |
+| `bridge/` | İsteğe bağlı BepInEx 6 IL2CPP eklentisi (`v0.9.2`; `bridge/dist/` içinde derlenir ve uygulamaya gömülür): kesin taktik verisi + yoğunluk/odak/rol olayları |
 
 Teknik notlar: [docs/TECHNICAL.md](docs/TECHNICAL.md)
 

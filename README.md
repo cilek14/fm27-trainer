@@ -91,12 +91,12 @@ On **Players** and **Tactics**, apply injury-safe individual intensity (`Protect
 
 ### Windows (10 / 11)
 
-1. Download [**FM27-Training-Assistant-Windows.zip**](https://github.com/cilek14/fm27-trainer/releases/latest/download/FM27-Training-Assistant-Windows.zip), extract it anywhere, and launch **`FM27 Training Assistant.exe`** (portable, no installer required).
-2. *(Recommended — optional game plugin `v0.9.1`)* If you use **BepInEx 6 (Unity IL2CPP)**, download **`FM27Trainer.Bridge.dll`** from the [latest release page](https://github.com/cilek14/fm27-trainer/releases/latest), copy it into `<FM27 folder>\BepInEx\plugins\FM27Trainer.Bridge\`, and restart FM27.
-3. Load your save in FM27 — the app connects automatically:
-   - Open **Tactical Effectiveness** in FM27 once to load exact factor scores and player bottlenecks.
-   - Open **Individual Training** in FM27 once before applying **Additional Focus** or role training changes.
+1. Download [**FM27-Training-Assistant-Setup.exe**](https://github.com/cilek14/fm27-trainer/releases/latest/download/FM27-Training-Assistant-Setup.exe) and run it. It installs the app for your user (no admin rights), adds a Start menu shortcut and opens the app.
+2. *(Recommended — game plugin)* If **BepInEx 6 (Unity IL2CPP)** is installed in FM27, the app finds your FM27 folder (Steam or Game Pass) and installs the game plugin (`FM27Trainer.Bridge.dll`) by itself — close FM27 first. It also keeps the plugin up to date with every app update. If BepInEx is missing, the app tells you and links to these instructions.
+3. Load your save in FM27 — the app connects automatically and reads Tactical Effectiveness and individual training without opening those screens.
 
+> Prefer no installer? [**FM27-Training-Assistant-Windows.zip**](https://github.com/cilek14/fm27-trainer/releases/latest/download/FM27-Training-Assistant-Windows.zip) is the same app as a portable exe; it installs the game plugin the same way.
+> Windows SmartScreen may warn because the app is not code-signed: choose **More info → Run anyway**.
 > Without the BepInEx plugin, Team analysis falls back cleanly to Windows screen text recognition.
 
 ### macOS (13+ Ventura or newer — Apple Silicon & Intel Universal)
@@ -129,7 +129,7 @@ When Football Manager receives a patch, the build is no longer in the list of me
 
 1. Make sure **FM27 is running** and a **save is actively loaded** (not on the start menu).
 2. Open the **Tactical Effectiveness** breakdown screen in FM27 at least once.
-3. If using the optional game plugin on Windows, verify **`FM27Trainer.Bridge.dll`** (`v0.9.1`) is inside `<FM27 folder>\BepInEx\plugins\FM27Trainer.Bridge\` and FM27 was restarted after copying it.
+3. If using the optional game plugin on Windows, open **Settings → Game plugin** (or the connect steps): it shows the FM27 folder, whether BepInEx is installed and whether the plugin is up to date. Close FM27 so the app can install or update it, then start FM27 again.
 4. For youth/reserve schedules (`U18/U19/U21/U23/B`), confirm you hold training responsibility for that squad under **Staff → Responsibilities** inside FM27.
 
 ### Sending diagnostic files
@@ -213,7 +213,7 @@ dotnet build bridge/FM27Trainer.Bridge.csproj -c Release -p:FM27Dir="PATH_TO_FM2
 |---|---|
 | `app/` | Desktop app: planner, calendar, history trend chart, individual & tactics views |
 | `agent/` | Read-only FM27 memory reader + structurally verified training-calendar writer |
-| `bridge/` | Optional BepInEx 6 IL2CPP plugin (`v0.9.1`): exact tactical data + intensity/focus/role events |
+| `bridge/` | Optional BepInEx 6 IL2CPP plugin (`v0.9.2`, built into `bridge/dist/` and embedded in the app): exact tactical data + intensity/focus/role events |
 
 Technical notes: [docs/TECHNICAL.md](docs/TECHNICAL.md)
 
