@@ -471,20 +471,20 @@ fn unknown_build_is_read_only() {
     assert_eq!(call(json!({"cmd": "ping"})).unwrap()["known_build"], false);
 }
 
-/// Steam 26797085 Windows: profil bilinir ama yazma test edilmedi; uygulamanın yazma kilidi
-/// `known_build == false` olmasına bağlı, o yüzden ping bunu korumalı.
+/// Steam 26797085 Windows: profil bilinir ve yazma live test edildi (29 Kas 2026, set_week + undo);
+/// ping `known_build == true` vermeli, uygulamanın yazma kilidi bu build için açılır.
 #[test]
-fn build_26797085_profile_stays_read_only() {
+fn build_26797085_profile_is_write_tested() {
     let id = "PE-6AFF57A2-1849A000";
     let b = game::BUILDS.iter().find(|b| b.id == id).expect("profil yok");
-    assert!(!b.writes_tested);
+    assert!(b.writes_tested);
     assert_eq!(b.clubs - b.staff, 0x170);
     assert_eq!(game::BUILDS.iter().filter(|b| b.id == id).count(), 1);
     let _g = reset(Abi::Msvc);
     let base = 0x7FF6_0000_0000u64;
     with(|s| s.images.push(Image { path: "game_plugin.dll".into(), id: Some(id.into()), start: base, end: base + 0x1000, segments: Vec::new() }));
     let p = call(json!({"cmd": "ping"})).unwrap();
-    assert_eq!(p["known_build"], false);
+    assert_eq!(p["known_build"], true);
     assert_eq!(p["build_label"], "Steam 26797085 Windows");
     assert_eq!(p["statics"], "profile");
 }
