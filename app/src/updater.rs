@@ -677,11 +677,19 @@ pub(crate) fn extract_zip_windows(dl_path: &Path, staging: &Path, updates_dir: &
         )
     })?;
 
-    let out = Command::new("tar.exe")
-        .arg("-xf")
-        .arg(dl_path)
-        .arg("-C")
-        .arg(staging)
+    // tar.exe yol argümanlarını ANSI kod sayfasıyla alır: kullanıcı adında kod sayfası dışı bir harf varsa
+    // (İngilizce Windows'ta "Şükrü") mutlak yolu açamaz. Aynı klasördeyse oradan çalıştır ve yalnızca adları ver;
+    // çalışma klasörü Windows'a Unicode olarak gider.
+    let mut cmd = Command::new("tar.exe");
+    match (dl_path.parent(), staging.parent(), dl_path.file_name(), staging.file_name()) {
+        (Some(a), Some(b), Some(zip), Some(out)) if a == b => {
+            cmd.current_dir(a).arg("-xf").arg(zip).arg("-C").arg(out);
+        }
+        _ => {
+            cmd.arg("-xf").arg(dl_path).arg("-C").arg(staging);
+        }
+    }
+    let out = cmd
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .output()
@@ -1130,7 +1138,7 @@ mod tests {
     #[test]
     fn extract_zip_handles_spaces_unicode_and_brackets() {
         let dir = temp_test_dir("zip_unicode");
-        let sub = dir.join("Şükrü Ümit [v1]");
+        let sub = dir.join("Şükrü Ümit Gőz [v1]");
         std::fs::create_dir_all(&sub).unwrap();
         let src_dir = sub.join("payload");
         let dll_dir = src_dir.join("BepInEx").join("plugins").join("FM27Trainer.Bridge");
@@ -1138,16 +1146,22 @@ mod tests {
         std::fs::write(src_dir.join("FM27 Training Assistant.exe"), b"MZ_FAKE_EXE").unwrap();
         std::fs::write(dll_dir.join("FM27Trainer.Bridge.dll"), b"MZ_FAKE_DLL").unwrap();
 
-        let zip_path = sub.join("update [1.4.3].zip");
+        // tar.exe yol argümanlarını ANSI kod sayfasıyla alır: kod sayfasında olmayan harfleri (CI'da Ş, Ü; burada ő)
+        // açamaz. Arşivi ASCII bir yolda kur, sonra Unicode klasöre taşı; sınanan şey zip'in açılması.
+        let ascii_src = dir.join("payload_ascii");
+        std::fs::rename(&src_dir, &ascii_src).unwrap();
+        let ascii_zip = dir.join("update.zip");
         let status = Command::new("tar.exe")
             .args(["-a", "-cf"])
-            .arg(&zip_path)
+            .arg(&ascii_zip)
             .arg("-C")
-            .arg(&src_dir)
+            .arg(&ascii_src)
             .arg(".")
             .status()
             .unwrap();
         assert!(status.success());
+        let zip_path = sub.join("update [1.4.3].zip");
+        std::fs::rename(&ascii_zip, &zip_path).unwrap();
 
         let staging = sub.join("staging [out]");
         extract_zip_windows(&zip_path, &staging, &sub).unwrap();
