@@ -76,6 +76,11 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
   Araştırma logu yalnızca `bepinex-probe.flag` varken (`bridge/Probe.cs`). Taktiksel Verimlilik de ekransız
   okunur (`tactical_effectiveness: true`): `FM.UI.TeamTacticReference` (tür 126, oturum, `1651271022` = 1, takım =
   `Human.Team`'in `1685218662` çifti) → `TacticalEffectiveness`; okumada 185 = 184 oyuncu değeri + 1 TE.
+- **Kurulum ve bridge dağıtımı** (tasarım `docs/superpowers/specs/2026-11-29-installer-wizard-design.md`): bridge DLL'i
+  `bridge/dist/` içinde commit'li (`pwsh tools/build-bridge.ps1`), exe'ye gömülü (`app/src/bridge_install.rs`); uygulama FM27'yi
+  bulur (çalışan FM, Steam, Game Pass, `fm_dir`), BepInEx yoksa yalnızca bildirir, FM kapalıyken DLL'i yazar (`.bak`,
+  başıboş kopyalar `.disabled`). `bridge/` değişip DLL yeniden derlenmezse `bridge_dist_matches_source` düşer.
+  `Setup.exe` = `installer/fm27-trainer.iss` (CI'da `iscc`); release'e DLL elle yüklenmez.
 - **Seans kodları** (`model.rs`, `session_code`): gelişim seansları **200–203 ve 220–244** (204–219 boş). FM'de
   doğrulandı: 17 Ağu 2027'nin 3. seansı kod 236 = "Geçiş Oyunu – Pres" (`Transition - Press`). Aşağıdaki upstream
   notundaki "200–228 Footballing Development" **yanlış**. FM'nin kendi (geçmiş sezon) takviminde tabloda olmayan

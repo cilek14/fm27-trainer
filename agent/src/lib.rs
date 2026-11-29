@@ -108,10 +108,20 @@ pub fn fm_pid() -> Option<u32> {
 
 /// Voert één opdracht uit tegen fm.exe (verbindt eerst, of opnieuw na een herstart van FM).
 /// Opdrachten lopen na elkaar, zoals op de Mac via de socket.
+/// Opdrachten lopen na elkaar onder dit slot (een lange opdracht houdt het seconden vast).
+#[cfg(windows)]
+pub(crate) static REQUEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Çalışan fm.exe'nin tam yolu. `request`'in kilidini almaz: arayüz thread'i (kurulum kartı) uzun bir
+/// opdracht sürerken de beklemeden sorabilir.
+#[cfg(windows)]
+pub fn fm_exe() -> Option<String> {
+    mem::fm_exe()
+}
+
 #[cfg(windows)]
 pub fn request(req: &Value) -> Result<Value, String> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = REQUEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (_, fresh) = mem::attach()?;
     if fresh {
         game::reset();
@@ -166,6 +176,14 @@ pub fn dispatch(req: &Value) -> Result<Value, String> {
             let on = req.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
             game::set_allow_untested(on);
             Ok(json!({"untested_writes": on}))
+        }
+        // kurulum sihirbazı: çalışan FM ve exe yolu (salt okuma; save yüklü olmasa da)
+        "fm_process" => {
+            #[cfg(any(windows, test))]
+            let (running, exe) = (mem::find_fm().is_some(), mem::fm_exe());
+            #[cfg(not(any(windows, test)))]
+            let (running, exe): (bool, Option<String>) = (false, None);
+            Ok(json!({"running": running, "exe": exe}))
         }
         "club" => game::club().map(|c| json!(c)),
         "squad" => game::squad().map(|s| json!(s)),

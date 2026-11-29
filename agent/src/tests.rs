@@ -19,6 +19,7 @@ fn reset(abi: Abi) -> std::sync::MutexGuard<'static, ()> {
         s.abi = abi;
         s.blocks.clear();
         s.images.clear();
+        s.fm_exe = None;
     });
     game::reset();
     game::set_allow_untested(false);
@@ -469,6 +470,35 @@ fn unknown_build_is_read_only() {
     // geen bekende build: geen staflijst, geen RTTI → geen manager, en zeker geen schrijfacties
     assert!(call(json!({"cmd": "club"})).unwrap_err().contains("manager"));
     assert_eq!(call(json!({"cmd": "ping"})).unwrap()["known_build"], false);
+}
+
+/// Kurulum sihirbazı için çalışan FM'nin exe yolu (salt okuma).
+#[test]
+fn fm_process_reports_running_fm_and_its_exe() {
+    let _g = reset(Abi::Msvc);
+    let r = call(json!({"cmd": "fm_process"})).unwrap();
+    assert_eq!(r["running"], true, "simülasyonda FM hep çalışıyor (pid 4242)");
+    assert_eq!(r["exe"], serde_json::Value::Null, "yol bilinmiyorsa null");
+    with(|s| s.fm_exe = Some(r"D:\Steam\steamapps\common\Football Manager 27\fm.exe".into()));
+    let r = call(json!({"cmd": "fm_process"})).unwrap();
+    assert_eq!(r["exe"], r"D:\Steam\steamapps\common\Football Manager 27\fm.exe");
+}
+
+/// Kurulum kartı FM'yi arayüz thread'inden sorar: uzun bir opdracht (takvim taraması) `request`'in kilidini
+/// tutarken bile `fm_exe` beklememeli, yoksa arayüz donar.
+#[cfg(windows)]
+#[test]
+fn fm_exe_does_not_wait_for_request_lock() {
+    let _g = reset(Abi::Msvc);
+    let _busy = crate::REQUEST_LOCK.lock().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    // simülasyon thread'e özel: yolu yeni thread'de ver
+    std::thread::spawn(move || {
+        with(|s| s.fm_exe = Some(r"D:\FM27m.exe".into()));
+        tx.send(crate::fm_exe()).ok()
+    });
+    let got = rx.recv_timeout(std::time::Duration::from_secs(2)).expect("fm_exe kilidi bekledi");
+    assert_eq!(got.as_deref(), Some(r"D:\FM27m.exe"));
 }
 
 /// Steam 26797085 Windows: profil bilinir ve yazma live test edildi (29 Kas 2026, set_week + undo);

@@ -76,15 +76,8 @@ jobs:
         run: |
           $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$($env:USERPROFILE)\.cargo=/cargo --remap-path-prefix=$($PWD.Path)=/src --remap-path-prefix=$($env:USERPROFILE)=/home"
           cargo build --release -p fm27-trainer
-      - name: Build BepInEx bridge (when FM27 assemblies are available)
-        shell: pwsh
-        run: |
-          $fmDir = if ($env:FM27_DIR) { $env:FM27_DIR } else { "C:\Program Files (x86)\Steam\steamapps\common\Football Manager 27" }
-          if (Test-Path "$fmDir\BepInEx\interop") {
-            dotnet build bridge/FM27Trainer.Bridge.csproj -c Release -p:FM27Dir="$fmDir"
-          } else {
-            Write-Host "::notice::Skipping bridge build on GitHub-hosted runner; upload FM27Trainer.Bridge.dll manually per docs/RELEASING.md."
-          }
+      # Bridge DLL is not built here: it is committed in bridge/dist/ (tools/build-bridge.ps1) and embedded in
+      # the exe. `cargo test --workspace` above fails if bridge/dist is stale (bridge_dist_matches_source).
       - name: Package
         shell: pwsh
         run: |
@@ -94,10 +87,24 @@ jobs:
           $hash = (Get-FileHash "dist/FM27-Training-Assistant-Windows.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  FM27-Training-Assistant-Windows.zip" | Out-File -FilePath "dist/SHA256SUMS-windows.txt" -Encoding ascii -NoNewline
           "`n" | Out-File -FilePath "dist/SHA256SUMS-windows.txt" -Encoding ascii -Append -NoNewline
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          $version = (Select-String -Path app/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $exe = (Resolve-Path "dist/FM27 Training Assistant.exe").Path
+          & $iscc "/DAppVersion=$version" "/DSourceExe=$exe" "/O$((Resolve-Path dist).Path)" installer/fm27-trainer.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed ($LASTEXITCODE)" }
+          $hash = (Get-FileHash "dist/FM27-Training-Assistant-Setup.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  FM27-Training-Assistant-Setup.exe`n" | Out-File -FilePath "dist/SHA256SUMS-windows.txt" -Encoding ascii -Append -NoNewline
       - uses: actions/upload-artifact@v4
         with:
           name: FM27-Training-Assistant-Windows
-          path: dist/FM27-Training-Assistant-Windows.zip
+          path: |
+            dist/FM27-Training-Assistant-Windows.zip
+            dist/FM27-Training-Assistant-Setup.exe
       - uses: actions/upload-artifact@v4
         with:
           name: sha256-windows
@@ -105,7 +112,9 @@ jobs:
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          files: dist/FM27-Training-Assistant-Windows.zip
+          files: |
+            dist/FM27-Training-Assistant-Windows.zip
+            dist/FM27-Training-Assistant-Setup.exe
           generate_release_notes: true
 
   checksums:

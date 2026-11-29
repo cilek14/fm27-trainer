@@ -43,7 +43,7 @@ pub struct Region {
 
 pub use sys::{abi, images, pid, read_into, regions};
 #[cfg(any(windows, test))]
-pub use sys::{attach, find_fm};
+pub use sys::{attach, find_fm, fm_exe};
 
 pub fn read_bytes(addr: u64, len: usize) -> Option<Vec<u8>> {
     let mut v = vec![0u8; len];
@@ -439,7 +439,8 @@ mod sys {
     };
     use windows_sys::Win32::System::ProcessStatus::{EnumProcessModulesEx, GetModuleFileNameExW, GetModuleInformation, LIST_MODULES_ALL, MODULEINFO};
     use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE,
+        GetExitCodeProcess, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION,
+        PROCESS_VM_READ, PROCESS_VM_WRITE, QueryFullProcessImageNameW,
     };
 
     static HANDLE_: AtomicUsize = AtomicUsize::new(0);
@@ -482,6 +483,22 @@ mod sys {
             }
             CloseHandle(snap);
             found
+        }
+    }
+
+    /// Çalışan fm.exe'nin tam yolu (yalnızca okuma izniyle açılır; bağlantı tutamacına dokunmaz).
+    pub fn fm_exe() -> Option<String> {
+        let pid = find_fm()?;
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return None;
+            }
+            let mut buf = [0u16; 1024];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+            CloseHandle(h);
+            (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
         }
     }
 
@@ -634,10 +651,12 @@ pub mod sys {
         pub abi: Abi,
         pub blocks: Vec<Block>,
         pub images: Vec<Image>,
+        /// çalışan FM'nin exe yolu (kurulum sihirbazı testleri)
+        pub fm_exe: Option<String>,
     }
 
     thread_local! {
-        pub static SIM: RefCell<Sim> = RefCell::new(Sim { abi: Abi::Itanium, blocks: Vec::new(), images: Vec::new() });
+        pub static SIM: RefCell<Sim> = RefCell::new(Sim { abi: Abi::Itanium, blocks: Vec::new(), images: Vec::new(), fm_exe: None });
     }
 
     pub fn with<R>(f: impl FnOnce(&mut Sim) -> R) -> R {
@@ -654,6 +673,10 @@ pub mod sys {
 
     pub fn find_fm() -> Option<u32> {
         Some(4242)
+    }
+
+    pub fn fm_exe() -> Option<String> {
+        with(|s| s.fm_exe.clone())
     }
 
     pub fn attach() -> Result<(u32, bool), String> {
