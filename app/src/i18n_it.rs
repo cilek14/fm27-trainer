@@ -297,7 +297,7 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "This week's schedule" => "Programma della settimana",
         "This is not the tactic in use: FM keeps your starting eleven for that tactic only. So below you only see the best eleven for this tactic." => "Non è la tattica attiva: FM mantiene l'undici titolare solo per la tattica in uso. Sotto vedi solo il miglior undici teorico.",
         "This is not your own team. The app can only plan its training if FM keeps a calendar of its own for it (you run this team's training). The plan uses the values you read last." => "Non è la tua prima squadra. L'app può pianificare solo se FM gestisce un calendario dedicato.",
-        "Those slots go to player development; match preparation stays. Meant for use with \"Keep at 100 %\" for tactical understanding (Squad)." => "Questi slot passano allo sviluppo giocatori; resta la preparazione partita. Ideale quando la comprensione tattica è alta.",
+        "Those slots go to player development; match preparation stays." => "Questi slot passano allo sviluppo giocatori; resta la preparazione partita. Ideale quando la comprensione tattica è alta.",
         "Thu (EL/ECL)" => "Gio (EL/UECL)",
         "Tip: open Individual Training once in FM27 so the game plugin can capture Position & Role IDs." => "Consiglio: apri Allenamento Individuale una volta in FM27 affinché il modulo acquisisca gli ID di ruolo e posizione.",
         "Too many team, player and opposition instructions. Drop the ones that add little and bring them back later." => "Troppe istruzioni di squadra, individuali e avversari. Rimuovi quelle meno utili per ora.",

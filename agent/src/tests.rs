@@ -99,17 +99,7 @@ fn call(req: Value) -> Result<Value, String> {
 
 /// Wat de test in het geheugen heeft gezet, om achteraf te controleren.
 struct World {
-    finance: u64,
-    p1: u64,
-    p2: u64,
-    p1_contract: u64,
-    p1_injuries: u64,
-    p2_absences: u64,
     weeks: Vec<u64>,
-    /// begrip-records van speler 1 en 2
-    tu1: u64,
-    tu2: u64,
-    human: u64,
 }
 
 /// Bouwt een FM-wereld: manager → contract → team → club → financiën, twee spelers (een gewone en
@@ -281,15 +271,11 @@ fn build_world(l: &Layout, plugin_base: u64, staff_rva: u64, date_rva: Option<u6
 
     h.install(true);
     statics.install(false);
-    World { finance, p1, p2, p1_contract: c1, p1_injuries: inj_rec, p2_absences: rec2 + 0x18, weeks, tu1, tu2, human }
-}
-
-fn i32_at(a: u64) -> i32 {
-    mem::i32_at(a).unwrap()
+    World { weeks }
 }
 
 /// Het hele traject zoals de app het doorloopt, voor één platformindeling.
-fn run_world(l: &'static Layout, w: &World) {
+fn run_world(w: &World) {
     let ping = call(json!({"cmd": "ping"})).unwrap();
     assert_eq!(ping["pid"], 4242);
 
@@ -346,92 +332,6 @@ fn run_world(l: &'static Layout, w: &World) {
     call(json!({"cmd": "undo"})).unwrap();
     assert_eq!(day(w.weeks[0], 2), [300, 300, 300], "undo zet de training terug");
 
-    // financiën
-    call(json!({"cmd": "set_finances", "transfer_budget": 50_000_000, "wage_budget": 1_000_000})).unwrap();
-    assert_eq!(i32_at(w.finance + 0x7C4), 50_000_000);
-    assert_eq!(i32_at(w.finance + 0x814), 1_000_000);
-    assert_eq!(i32_at(w.finance + 0x808), 1_000_000, "totaal loonbudget nooit lager dan het loonbudget");
-    call(json!({"cmd": "undo"})).unwrap();
-    assert_eq!(i32_at(w.finance + 0x7C4), 12_000_000);
-    assert_eq!(i32_at(w.finance + 0x808), 900_000);
-
-    // blessures, schorsingen, moraal
-    assert_eq!(call(json!({"cmd": "heal"})).unwrap()["players"], 1);
-    assert_eq!(mem::u64_at(w.p1_injuries), mem::u64_at(w.p1_injuries + 8), "blessurelijst leeg");
-    assert_eq!(call(json!({"cmd": "lift_bans"})).unwrap()["bans"], 1);
-    let (b, e) = (mem::u64_at(w.p2_absences).unwrap(), mem::u64_at(w.p2_absences + 8).unwrap());
-    assert_eq!(e - b, 8, "de oproep blijft, de schorsing is weg");
-    assert_eq!(mem::u16_at(mem::u64_at(b).unwrap() + 0x16), Some(0));
-    assert_eq!(call(json!({"cmd": "inspire", "uids": [111]})).unwrap()["players"], 1);
-    assert_eq!(mem::u8_at(w.p1 + l.p_morale), Some(20));
-    assert_eq!(mem::u64_at(w.p1_contract + 0x30), Some(0));
-    assert_eq!(mem::u8_at(w.p2 + l.p_morale), Some(14), "alleen de gekozen speler");
-    call(json!({"cmd": "undo"})).unwrap();
-    assert_eq!(mem::u8_at(w.p1 + l.p_morale), Some(9));
-    assert_eq!(mem::u64_at(w.p1_contract + 0x30), Some(0xDEAD_BEE8));
-
-    // spelregels van de manager (editorvlaggen): alleen waar de plek bekend is
-    let hf = call(json!({"cmd": "human_flags"})).unwrap();
-    assert_eq!(hf["supported"], l.human_flags.is_some());
-    if l.human_flags.is_some() {
-        assert_eq!(hf["registration_anytime"], false);
-        let r = call(json!({"cmd": "set_human_flags", "registration_anytime": true})).unwrap();
-        assert_eq!(r["registration_anytime"], true);
-        assert_eq!(r["numbers_anytime"], false);
-        assert_eq!(mem::u32_at(w.human + 0x3FC), Some(0x100));
-        let r = call(json!({"cmd": "set_human_flags", "numbers_anytime": true})).unwrap();
-        assert_eq!(mem::u32_at(w.human + 0x3FC), Some(0x300));
-        assert_eq!(r["flags"], 0x300);
-        call(json!({"cmd": "undo"})).unwrap();
-        call(json!({"cmd": "undo"})).unwrap();
-        assert_eq!(mem::u32_at(w.human + 0x3FC), Some(0), "twee keer ongedaan maken: alles terug");
-    } else {
-        assert!(call(json!({"cmd": "set_human_flags", "registration_anytime": true})).is_err());
-    }
-
-    // tactisch begrip: lezen
-    let u = call(json!({"cmd": "understanding"})).unwrap();
-    assert_eq!(u["keys"], json!([10, 10, 10, 10, 10, 10]), "de instelling die de meeste spelers kennen");
-    assert_eq!(u["without_record"], 0);
-    let by_uid = |u: &Value, uid: u64| u["players"].as_array().unwrap().iter().find(|p| p["uid"] == uid).cloned().unwrap();
-    let k = by_uid(&u, 111);
-    assert_eq!(k["levels"], json!([4384, 5000, 5000, 5000, 5000, 5000, 3984, 3984]));
-    assert_eq!(k["areas"][0], json!([[10, 4384], [19, 600]]));
-    let j = by_uid(&u, 222);
-    assert_eq!(j["levels"], json!([1000, 2500, 2500, 2500, 2500, 2500, 1000, 1000]), "zonder items geldt de bodem van 1000");
-    assert_eq!(u["team"][1], 3750);
-
-    // maximaliseren: eerst alleen tellen, dan echt
-    let dry = call(json!({"cmd": "max_understanding", "dry_run": true})).unwrap();
-    assert_eq!(dry["players"], 2);
-    assert_eq!(dry["items"], 9 + 5, "7 items + 2 vormen van speler 1, 5 items van speler 2");
-    assert_eq!(dry["added"], 1, "speler 2 krijgt instelling 10 voor Passing Style erbij");
-    assert_eq!(dry["no_room"], 0);
-    assert_eq!(mem::u32_at(mem::u64_at(w.tu1).unwrap()), Some(0x4F6 << 20 | 10 << 14 | 4384), "dry run verandert niets");
-    let r = call(json!({"cmd": "max_understanding"})).unwrap();
-    assert_eq!(r["items"], 14);
-    assert_eq!(r["added"], 1);
-    let a0 = mem::u64_at(w.tu1).unwrap();
-    assert_eq!(mem::u32_at(a0), Some(0x4F6 << 20 | 10 << 14 | 10000), "niveau op 10000, de andere bits blijven");
-    assert_eq!(mem::u32_at(a0 + 4), Some(19 << 14 | 10000));
-    let shapes = mem::u64_at(w.tu1 + 0xC0).unwrap();
-    assert_eq!(mem::u16_at(shapes + 0x0E), Some(10000));
-    assert_eq!(mem::u16_at(shapes + 16 + 0x0E), Some(10000));
-    assert_eq!(mem::u16_at(shapes + 16), Some(0x3934), "de rest van het item blijft");
-    let b0 = mem::u64_at(w.tu2).unwrap();
-    assert_eq!(mem::u64_at(w.tu2 + 8), Some(b0 + 4), "lijst van speler 2 heeft nu één item");
-    assert_eq!(mem::u32_at(b0), Some(10 << 14 | 10000));
-    assert_eq!(mem::u32_at(b0 + 4), Some(0xDEAD_0000), "voorbij het einde blijft alles staan");
-    assert_eq!(mem::u8_at(w.tu1 + 0xDC), Some(1), "veranderd-vlag zoals FM hem zet");
-    let u = call(json!({"cmd": "understanding"})).unwrap();
-    assert_eq!(by_uid(&u, 222)["levels"], json!([10000, 10000, 10000, 10000, 10000, 10000, 1000, 1000]), "zonder vorm-items blijft de bodem");
-    assert_eq!(u["team"][0], 10000);
-    assert_eq!(call(json!({"cmd": "undo"})).unwrap()["undone"].as_str().unwrap(), "tactisch begrip / tactical understanding");
-    assert_eq!(mem::u32_at(a0), Some(0x4F6 << 20 | 10 << 14 | 4384));
-    assert_eq!(mem::u64_at(w.tu2 + 8), Some(b0), "lijst van speler 2 is weer leeg");
-    assert_eq!(mem::u32_at(b0), Some(0xDEAD_0000), "de rommel staat er weer");
-    assert_eq!(mem::u8_at(w.tu1 + 0xDC), Some(0));
-    assert_eq!(mem::u16_at(shapes + 0x0E), Some(3984));
 }
 
 /// Een PE-header van game_plugin.dll zoals FM27 Steam-build 26340721 hem heeft.
@@ -469,7 +369,7 @@ fn windows_layout_end_to_end() {
     // trainingsblok op 0x30 in plaats van 0x28: de Windows-versie moet hem toch vinden
     let w = build_world(&game::WIN, base, 0x5705818, Some(0x56AF378), 0x30);
     // de vaste datum wint op Windows: maak die van het team anders om dat te zien
-    run_world(&game::WIN, &w);
+    run_world(&w);
     let ping = call(json!({"cmd": "ping"})).unwrap();
     assert_eq!(ping["platform"], "windows");
     assert_eq!(ping["known_build"], true, "de Windows-build is live getest (8 nov 2026)");
@@ -482,7 +382,7 @@ fn mac_layout_end_to_end() {
     let base = 0x1_2000_0000u64;
     with(|s| s.images.push(Image { path: "/x/game_plugin.bundle/Contents/MacOS/game_plugin".into(), id: Some("F4540355-2186-39CB-9119-C706A6A35346".into()), start: base, end: base + 0x6000_0000, segments: Vec::new() }));
     let w = build_world(&game::MAC, base, 0x56D2E60, None, 0x28);
-    run_world(&game::MAC, &w);
+    run_world(&w);
     let ping = call(json!({"cmd": "ping"})).unwrap();
     assert_eq!(ping["known_build"], true);
     assert_eq!(ping["untested_writes"], false, "op de geteste Mac-build is geen toestemming nodig");
@@ -693,19 +593,6 @@ fn fake_class(abi: Abi, base: u64, ns: &str, class: &str) -> u64 {
 }
 
 struct Market {
-    finance: u64,
-    senior: u64,
-    u21: u64,
-    wijndal: u64,
-    wijndal_contract: u64,
-    milan: u64,
-    milan_finance: u64,
-    /// de eerste speler van AC Milan (uid 100), om te kopen
-    milan_player: u64,
-    milan_player_contract: u64,
-    our_selection: u64,
-    national_selection: u64,
-    /// tweede week in de kalender van het jeugdteam en van de tweede manager (Milan)
     u21_week: u64,
     milan_week: u64,
 }
@@ -773,7 +660,7 @@ fn build_market(abi: Abi, l: &Layout, base: u64, staff_rva: u64, clubs_rva: u64,
     let senior = team(&mut h, ajax);
     let u21 = team(&mut h, ajax);
     h.list(ajax + 0x18, &[senior, u21]);
-    let (wijndal, wc) = player(&mut h, senior, 37058888, 5001, "Owen Wijndal", 0);
+    let (wijndal, _) = player(&mut h, senior, 37058888, 5001, "Owen Wijndal", 0);
     let (p3, _) = player(&mut h, senior, 2, 5003, "Davy Klaassen", 0);
     let (p4, _) = player(&mut h, senior, 3, 5004, "Daley Blind", 0);
     let (coach, _) = player(&mut h, senior, 4, 5002, "Jordi Cruijff", l.player_coach_shift);
@@ -845,13 +732,9 @@ fn build_market(abi: Abi, l: &Layout, base: u64, staff_rva: u64, clubs_rva: u64,
     let milan_week = calendar(&mut h, ms, 302);
     h.w64(ms + 0xA0, sched);
     let block = h.alloc(144);
-    let (mut milan_player, mut milan_player_contract) = (0, 0);
     for i in 0..3u64 {
-        let (q, qc) = player(&mut h, ms, 100 + i as u32, 6000 + i as u32, &format!("Milan player {i}"), 0);
+        let (q, _) = player(&mut h, ms, 100 + i as u32, 6000 + i as u32, &format!("Milan player {i}"), 0);
         h.put(q + l.p_value, &(12_000_000i32 - i as i32 * 1_000_000).to_le_bytes());
-        if i == 0 {
-            (milan_player, milan_player_contract) = (q, qc);
-        }
         h.w64(block + i * 8, q);
     }
     h.w64(ms + 0x38, block);
@@ -913,25 +796,16 @@ fn build_market(abi: Abi, l: &Layout, base: u64, staff_rva: u64, clubs_rva: u64,
     // Klaassen: natuurlijke aanvallende middenvelder met passing 90 (FM toont 18)
     h.w8(p3 + l.p_positions + 10, 20);
     h.w8(p3 + 0x15E + d, 90);
-    let our_selection = selection(&mut h, &[5003, 5001, 5004, 5002], true, block);
-    let national_selection = selection(&mut h, &[9001, 5001, 9002, 9003, 9004, 9005], true, 0);
+    let _our_selection = selection(&mut h, &[5003, 5001, 5004, 5002], true, block);
+    let _national_selection = selection(&mut h, &[9001, 5001, 9002, 9003, 9004, 9005], true, 0);
     let _freed = selection(&mut h, &[5001, 5003, 5004], false, 0);
 
     h.install(true);
     statics.install(false);
-    Market { finance: fin, senior, u21, wijndal, wijndal_contract: wc, milan, milan_finance: milan_fin, milan_player, milan_player_contract, our_selection, national_selection, u21_week, milan_week }
+    Market { u21_week, milan_week }
 }
 
-fn snapshot() -> Vec<Vec<u8>> {
-    with(|s| s.blocks.iter().map(|b| b.data.clone()).collect())
-}
-
-fn list_items(hdr: u64) -> Vec<u64> {
-    let (b, e) = (mem::u64_at(hdr).unwrap(), mem::u64_at(hdr + 8).unwrap());
-    (b..e).step_by(8).map(|a| mem::u64_at(a).unwrap()).collect()
-}
-
-fn run_market(l: &'static Layout, m: &Market) {
+fn run_market(m: &Market) {
     // twee managers in de save en twee teams bij de club: kiezen wat de app bedient
     let t = call(json!({"cmd": "teams"})).unwrap();
     assert_eq!(t["managers"].as_array().unwrap().len(), 2);
@@ -969,13 +843,6 @@ fn run_market(l: &'static Layout, m: &Market) {
     assert_eq!(call(json!({"cmd": "club"})).unwrap()["name"], "AFC Ajax");
     assert_eq!(first_code(), 300);
 
-    // clubs zoeken
-    let hits = call(json!({"cmd": "clubs", "query": "milan"})).unwrap();
-    let names: Vec<&str> = hits.as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["AC Milan", "AC Milan Women", "FC Internazionale Milano"]);
-    assert_eq!(hits[0]["uid"], 45);
-    assert_eq!(hits[1]["women"], true);
-
     // de selectie toont waarde, salaris, contract en transferlijst
     let squad = call(json!({"cmd": "squad"})).unwrap();
     let w = squad.as_array().unwrap().iter().find(|p| p["uid"] == 37058888).unwrap();
@@ -1004,143 +871,24 @@ fn run_market(l: &'static Layout, m: &Market) {
     assert_eq!(k["attributes"]["passing"], 18);
     assert_eq!(t["bench"].as_array().unwrap().len(), 0);
 
-    // eerst alleen controleren: er verandert niets
-    let before = snapshot();
-    let plan = call(json!({"cmd": "sell", "uid": 37058888, "club": 45, "fee": 10_000_000, "dry_run": true})).unwrap();
-    assert_eq!(plan["done"], false);
-    assert_eq!(plan["selections"], 1, "alleen de opstelling van Ajax, niet die van het nationale team");
-    assert_eq!(plan["was_captain"], true);
-    assert_eq!(plan["buyer_pays"], true);
-    assert_eq!(plan["balance_after"], 35_000_000);
-    assert_eq!(plan["transfer_budget_after"], 22_000_000, "de som komt ook in je transferbudget");
-    assert_eq!(plan["to"], "AC Milan");
-    assert!(snapshot() == before, "een controle schrijft niets");
-
-    // kopen: de selectie van AC Milan bekijken, controleren, kopen, ongedaan maken
-    let ms_squad = call(json!({"cmd": "club_squad", "club": 45})).unwrap();
-    let ms_squad = ms_squad.as_array().unwrap();
-    assert_eq!(ms_squad.len(), 3);
-    assert_eq!(ms_squad[0]["name"], "Milan player 0", "duurste eerst");
-    assert_eq!(ms_squad[0]["value"], 12_000_000);
-    let plan = call(json!({"cmd": "buy", "uid": 100, "club": 45, "fee": 5_000_000, "dry_run": true})).unwrap();
-    assert_eq!(plan["purchase"], true);
-    assert_eq!(plan["from"], "AC Milan");
-    assert_eq!(plan["to"], "AFC Ajax");
-    assert_eq!(plan["balance_after"], 20_000_000);
-    assert_eq!(plan["transfer_budget_after"], 7_000_000);
-    assert_eq!(plan["buyer_pays"], true, "AC Milan ontvangt het geld");
-    assert_eq!(plan["selections"], 0);
-    assert!(snapshot() == before, "een controle schrijft niets");
-    let err = |req: Value| call(req).unwrap_err();
-    assert!(err(json!({"cmd": "buy", "uid": 37058888, "club": 992, "fee": 1})).contains("eigen club"));
-    assert!(err(json!({"cmd": "buy", "uid": 999, "club": 45, "fee": 1})).contains("niet gevonden bij AC Milan"));
-    assert!(err(json!({"cmd": "buy", "uid": 1, "club": 47, "fee": 1})).contains("vrouwenclubs"));
-    if call(json!({"cmd": "ping"})).unwrap()["known_build"] == false {
-        call(json!({"cmd": "allow_untested", "on": true})).unwrap();
-    }
-    let bought = call(json!({"cmd": "buy", "uid": 100, "club": 45, "fee": 5_000_000, "wage": 25_000})).unwrap();
-    assert_eq!(bought["done"], true);
-    let senior_list = list_items(m.senior + 0x38);
-    assert_eq!(senior_list.len(), 5);
-    assert_eq!(senior_list[4], m.milan_player, "achteraan in je selectie");
-    let ms = mem::u64_at(mem::u64_at(m.milan + 0x18).unwrap()).unwrap();
-    let milan_list = list_items(ms + 0x38);
-    assert_eq!(milan_list.len(), 2);
-    assert!(!milan_list.contains(&m.milan_player));
-    assert_eq!(mem::u64_at(m.milan_player + l.p_team), Some(m.senior));
-    assert_eq!(mem::u64_at(m.milan_player_contract + 0x10), Some(m.senior));
-    assert_eq!(mem::u64_at(m.milan_player_contract + 0x18), Some(m.senior));
-    assert_eq!(mem::i32_at(m.milan_player_contract + 0x20), Some(25_000));
-    assert_eq!(mem::u8_at(m.milan_player_contract + 0x5D), Some(255), "geen rugnummer");
-    assert_eq!(mem::u8_at(m.milan_player_contract + 0x57), Some(0), "van de transferlijst");
-    assert_eq!(mem::i32_at(m.finance + 0x0C), Some(20_000_000), "jij betaalt");
-    assert_eq!(mem::i32_at(m.finance + 0x7C4), Some(7_000_000));
-    assert_eq!(mem::i32_at(m.milan_finance + 0x0C), Some(105_000_000), "AC Milan ontvangt");
-    assert_eq!(mem::i32_at(m.milan_finance + 0x7C4), Some(35_000_000));
-    let squad = call(json!({"cmd": "squad"})).unwrap();
-    assert!(squad.as_array().unwrap().iter().any(|p| p["uid"] == 100), "nu in je selectie");
-    let undone = call(json!({"cmd": "undo"})).unwrap();
-    assert!(undone["undone"].as_str().unwrap().starts_with("aankoop Milan player 0"));
-    assert!(snapshot() == before, "na ongedaan maken is alles weer precies zoals ervoor");
-
-    // wat niet mag
-    assert!(err(json!({"cmd": "sell", "uid": 4, "club": 45, "fee": 1})).contains("speler-trainer"));
-    assert!(err(json!({"cmd": "sell", "uid": 37058888, "club": 992, "fee": 1})).contains("eigen club"));
-    assert!(err(json!({"cmd": "sell", "uid": 37058888, "club": 47, "fee": 1})).contains("vrouwenclubs"));
-    assert!(err(json!({"cmd": "sell", "uid": 37058888, "club": 77, "fee": 1})).contains("zit vol"));
-    assert!(err(json!({"cmd": "sell", "uid": 37058888, "club": 45, "fee": -5})).contains("transfersom"));
-    assert!(snapshot() == before, "geweigerde verkopen schrijven niets");
-
-    // verkopen
-    let req = json!({"cmd": "sell", "uid": 37058888, "club": 45, "fee": 10_000_000, "wage": 30_000});
-    if call(json!({"cmd": "ping"})).unwrap()["known_build"] == false {
-        // voor de aankoop hierboven stond aanpassen al aan: eerst weer uit
-        call(json!({"cmd": "allow_untested", "on": false})).unwrap();
-        assert!(err(req.clone()).contains("alleen lezen"));
-        assert!(snapshot() == before);
-        call(json!({"cmd": "allow_untested", "on": true})).unwrap();
-    }
-    let sale = call(req).unwrap();
-    assert_eq!(sale["done"], true);
-
-    let senior_list = list_items(m.senior + 0x38);
-    assert!(!senior_list.contains(&m.wijndal));
-    assert_eq!(senior_list.len(), 3, "de anderen blijven, in dezelfde volgorde");
-    assert!(list_items(m.u21 + 0x38).is_empty(), "ook uit de U21-lijst");
-    let ms = mem::u64_at(mem::u64_at(m.milan + 0x18).unwrap()).unwrap();
-    let milan_list = list_items(ms + 0x38);
-    assert_eq!(milan_list.len(), 4);
-    assert_eq!(milan_list[3], m.wijndal);
-    assert_eq!(mem::u64_at(ms + 0x48), mem::u64_at(ms + 0x40), "capaciteit groeit mee binnen het blok");
-    assert_eq!(mem::u64_at(m.wijndal + l.p_team), Some(ms));
-    let c = m.wijndal_contract;
-    assert_eq!(mem::u64_at(c + 0x10), Some(ms));
-    assert_eq!(mem::u64_at(c + 0x18), Some(ms));
-    assert_eq!(mem::read_bytes(c + 0x44, 4).unwrap(), date_bytes(2027, 76 | 0x4000), "getekend vandaag, vlaggen blijven");
-    assert_eq!(mem::read_bytes(c + 0x4C, 4).unwrap(), date_bytes(2027, 76 | 0x4000));
-    assert_eq!(mem::i32_at(c + 0x20), Some(30_000));
-    assert_eq!(mem::u8_at(c + 0x5D), Some(255), "geen rugnummer");
-    assert_eq!(mem::u8_at(c + 0x57), Some(0), "van de transferlijst");
-    assert_eq!(mem::u64_at(m.senior + 0x88), Some(0), "aanvoerdersband vrij");
-    assert_eq!(mem::u32_at(m.our_selection + 0x28 + 4), Some(u32::MAX), "plek in de opstelling leeg");
-    assert_eq!(mem::u32_at(m.our_selection + 0x28), Some(5003), "de rest blijft staan");
-    assert_eq!(mem::u32_at(m.national_selection + 0x28 + 4), Some(5001), "nationaal team blijft");
-    assert_eq!(mem::i32_at(m.finance + 0x0C), Some(35_000_000));
-    assert_eq!(mem::i32_at(m.finance + 0x7C4), Some(22_000_000), "transferbudget groeit met de som");
-    assert_eq!(mem::i32_at(m.milan_finance + 0x0C), Some(90_000_000));
-    assert_eq!(mem::i32_at(m.milan_finance + 0x7C4), Some(20_000_000));
-    let squad = call(json!({"cmd": "squad"})).unwrap();
-    assert!(!squad.as_array().unwrap().iter().any(|p| p["uid"] == 37058888), "niet meer in je selectie");
-
-    // ongedaan maken zet alles precies terug
-    let undone = call(json!({"cmd": "undo"})).unwrap();
-    assert!(undone["undone"].as_str().unwrap().starts_with("verkoop Owen Wijndal"));
-    assert!(snapshot() == before, "na ongedaan maken is het geheugen weer precies zoals ervoor");
-
-    // als de game intussen geld heeft geboekt, zet ongedaan maken alleen de transfersom terug
-    call(json!({"cmd": "sell", "uid": 37058888, "club": 45, "fee": 10_000_000})).unwrap();
-    let now = mem::i32_at(m.finance + 0x0C).unwrap();
-    mem::write_checked(m.finance + 0x0C, &now.to_le_bytes(), &(now - 123).to_le_bytes()).unwrap();
-    call(json!({"cmd": "undo"})).unwrap();
-    assert_eq!(mem::i32_at(m.finance + 0x0C), Some(25_000_000 - 123));
 }
 
 #[test]
-fn sell_on_mac() {
+fn teams_and_tactics_on_mac() {
     let _g = reset(Abi::Itanium);
     let base = 0x1_2000_0000u64;
     with(|s| s.images.push(Image { path: "/x/game_plugin".into(), id: Some("F4540355-2186-39CB-9119-C706A6A35346".into()), start: base, end: base + 0x6000_0000, segments: Vec::new() }));
     let m = build_market(Abi::Itanium, &game::MAC, base, 0x56D2E60, 0x56D2FD0, None);
-    run_market(&game::MAC, &m);
+    run_market(&m);
 }
 
 #[test]
-fn sell_on_windows() {
+fn teams_and_tactics_on_windows() {
     let _g = reset(Abi::Msvc);
     let base = 0x7FF6_0000_0000u64;
     with(|s| s.images.push(Image { path: r"C:\fm\game_plugin.dll".into(), id: Some("PE-6AE565AF-1821C000".into()), start: base, end: base + 0x1821_C000, segments: Vec::new() }));
     let m = build_market(Abi::Msvc, &game::WIN, base, 0x5705818, 0x5705988, Some(0x56AF378));
-    run_market(&game::WIN, &m);
+    run_market(&m);
 }
 
 /// Een build die de app niet kent (na een FM-patch): de staf- en clublijst en de datum worden
@@ -1157,12 +905,12 @@ fn unknown_build_discovers(abi: Abi, l: &'static Layout, base: u64, id: &str, st
     assert_eq!(ping["known_build"], false);
     assert_eq!(call(json!({"cmd": "club"})).unwrap()["name"], "AFC Ajax");
     assert_eq!(call(json!({"cmd": "game_date"})).unwrap(), json!({"year": 2027, "doy": 80}));
-    let err = call(json!({"cmd": "set_finances", "transfer_budget": 1})).unwrap_err();
+    let err = game::writes_allowed().unwrap_err();
     assert!(err.contains("getest") || err.contains("tested"), "onbekende build is alleen lezen: {err}");
     assert_eq!(call(json!({"cmd": "ping"})).unwrap()["statics"], "discovered");
     call(json!({"cmd": "allow_untested", "on": true})).unwrap();
     assert!(mem::sys::write_raw(base + date_rva, &date_bytes(2027, 76)));
-    run_market(l, &m);
+    run_market(&m);
 }
 
 #[test]
@@ -1194,6 +942,6 @@ fn november_builds_are_known() {
         assert_eq!(call(json!({"cmd": "ping"})).unwrap()["statics"], "profile", "{id}");
         assert_eq!(call(json!({"cmd": "game_date"})).unwrap(), json!({"year": 2027, "doy": 76}), "{id}");
         call(json!({"cmd": "allow_untested", "on": true})).unwrap();
-        run_market(l, &m);
+        run_market(&m);
     }
 }

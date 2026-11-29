@@ -9,11 +9,9 @@
 pub mod game;
 mod mem;
 mod rtti;
-mod sell;
 pub mod tactic;
 #[cfg(test)]
 mod tests;
-pub mod understanding;
 
 use serde_json::{Value, json};
 
@@ -126,10 +124,6 @@ fn guarded(req: &Value) -> Result<Value, String> {
     std::panic::catch_unwind(|| dispatch(req)).unwrap_or_else(|_| Err("interne fout in de module".into()))
 }
 
-fn uids(req: &Value) -> Option<Vec<u32>> {
-    req.get("uids").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_u64().map(|n| n as u32)).collect())
-}
-
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -191,60 +185,6 @@ pub fn dispatch(req: &Value) -> Result<Value, String> {
         }
         "undo" => game::undo_last().map(|l| json!({"undone": l})),
         "tactics" => tactic::tactics().map(|t| json!(t)),
-        // Editör / hile komutları bu hilesiz antrenman derlemesinde devre dışı (yalnızca cargo test içinde aktif)
-        #[cfg(not(test))]
-        "set_finances" | "heal" | "lift_bans" | "inspire" | "human_flags" | "set_human_flags" | "understanding" | "max_understanding" | "clubs" | "sell" | "buy" | "club_squad" => {
-            Err("Bu sürüm yalnızca hilesiz antrenman içindir / Disabled in training-only build".into())
-        }
-        #[cfg(test)]
-        "set_finances" => {
-            let g = |k: &str| req.get(k).and_then(|v| v.as_i64());
-            game::set_finances(g("transfer_budget"), g("wage_budget"), g("balance")).map(|c| json!(c))
-        }
-        #[cfg(test)]
-        "heal" => game::heal(&uids(req)).map(|n| json!({"players": n})),
-        #[cfg(test)]
-        "lift_bans" => game::lift_bans(&uids(req)).map(|n| json!({"bans": n})),
-        #[cfg(test)]
-        "inspire" => {
-            let morale = req.get("morale").and_then(|v| v.as_u64()).unwrap_or(20) as u8;
-            let clear = req.get("clear_unhappiness").and_then(|v| v.as_bool()).unwrap_or(true);
-            game::inspire(&uids(req), morale, clear).map(|n| json!({"players": n}))
-        }
-        #[cfg(test)]
-        "human_flags" => game::human_flags().map(|f| json!(f)),
-        #[cfg(test)]
-        "set_human_flags" => {
-            let b = |k: &str| req.get(k).and_then(|v| v.as_bool());
-            game::set_human_flags(b("registration_anytime"), b("numbers_anytime")).map(|f| json!(f))
-        }
-        #[cfg(test)]
-        "understanding" => understanding::understanding().map(|u| json!(u)),
-        #[cfg(test)]
-        "max_understanding" => {
-            let dry = req.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
-            understanding::maximise(&uids(req), dry).map(|m| json!(m))
-        }
-        #[cfg(test)]
-        "clubs" => {
-            let q = req.get("query").and_then(|v| v.as_str()).unwrap_or("");
-            let limit = req.get("limit").and_then(|v| v.as_u64()).unwrap_or(20).min(100) as usize;
-            sell::find_clubs(q, limit).map(|c| json!(c))
-        }
-        #[cfg(test)]
-        "sell" | "buy" => {
-            let n = |k: &str| req.get(k).and_then(|v| v.as_i64());
-            let uid = n("uid").ok_or("uid ontbreekt")? as u32;
-            let club = n("club").ok_or("club ontbreekt")? as u32;
-            let fee = n("fee").ok_or("fee ontbreekt")?;
-            let dry = req.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
-            if cmd == "buy" { sell::buy(uid, club, fee, n("wage"), dry) } else { sell::sell(uid, club, fee, n("wage"), dry) }.map(|s| json!(s))
-        }
-        #[cfg(test)]
-        "club_squad" => {
-            let uid = req.get("club").and_then(|v| v.as_u64()).ok_or("club ontbreekt")? as u32;
-            sell::club_squad(uid).map(|s| json!(s))
-        }
         // ---- onderzoek (alleen lezen) -------------------------------------------------
         "chain" => game::chain().map(|c| {
             json!({"human": format!("{:#x}", c.human), "contract": format!("{:#x}", c.contract), "team": format!("{:#x}", c.team), "club": format!("{:#x}", c.club), "finance": format!("{:#x}", c.finance)})

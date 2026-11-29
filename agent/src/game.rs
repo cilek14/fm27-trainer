@@ -43,8 +43,6 @@ pub struct Layout {
     pub p_understanding: u64,
     /// 15 positiecijfers (u8 1–20); de attributen liggen er vast omheen (zie tactic.rs)
     pub p_positions: u64,
-    /// u32 met de editorvlaggen van de manager (registratie/rugnummers altijd), als bekend
-    pub human_flags: Option<u64>,
     /// blokgroottes van de allocator van de game (FMLibreEditor [heap]): een lijst van n pointers
     /// zit in het kleinste blok dat 8n bytes houdt
     pub heap_blocks: &'static [u64],
@@ -72,7 +70,6 @@ pub const MAC: Layout = Layout {
     // niet gemeten op de Mac: Windows 0x100 min het vbptr-woord; het record wordt streng gecontroleerd
     p_understanding: 0xF8,
     p_positions: 0x148,
-    human_flags: None,
     heap_blocks: &[144, 160, 192, 224, 256, 288, 320, 384, 448, 512, 640, 768, 896, 1024, 1280, 1536, 2048, 2560, 3072, 3584, 4096],
 };
 
@@ -101,7 +98,6 @@ pub const WIN: Layout = Layout {
     // gemeten (8 nov 2026) door FM's editor-actie "Maximise Tactical Understanding" te ontleden
     p_understanding: 0x100,
     p_positions: 0x150,
-    human_flags: Some(0x3FC),
     heap_blocks: &[144, 160, 192, 224, 256, 288, 320, 384, 448, 512],
 };
 
@@ -446,8 +442,6 @@ pub fn statics_source() -> Option<&'static str> {
 pub fn reset() {
     let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
     *g = None;
-    drop(g);
-    crate::sell::reset();
 }
 
 /// Mag er op deze build geschreven worden?
@@ -468,12 +462,6 @@ fn add_i32(addr: u64, by: i64) -> Result<(), String> {
     mem::write_checked(addr, &now.to_le_bytes(), &next.to_le_bytes())
 }
 
-fn apply(label: &str, patches: Vec<Patch>) -> Result<usize, String> {
-    let n = patches.len();
-    apply_change(Change { label: label.to_string(), patches, ..Default::default() })?;
-    Ok(n)
-}
-
 /// Yapısal olarak 7 aşamada doğrulanmış antrenman takvimi yazması: yeni FM27 yamalarında
 /// takvim düzeni (ardışık Pazartesiler, geçerli seans kodları, tarih ve eski bayt eşleşmesi)
 /// doğrulandığında genel sürüm kilidine takılmadan güvenle yazar.
@@ -485,10 +473,6 @@ fn apply_verified_training(patches: Vec<Patch>) -> Result<usize, String> {
 
 /// Schrijft een wijziging (eerst `soft`, dan `patches`, dan de bedragen). Lukt één stap niet,
 /// dan wordt alles wat al geschreven is teruggezet.
-pub(crate) fn apply_change(change: Change) -> Result<(), String> {
-    apply_change_inner(change, false)
-}
-
 fn apply_change_inner(change: Change, verified_training: bool) -> Result<(), String> {
     if !verified_training {
         writes_allowed()?;
@@ -811,37 +795,6 @@ pub fn club() -> Result<ClubInfo, String> {
     })
 }
 
-fn i32_patch(addr: u64, new: i32) -> Result<Patch, String> {
-    let old = mem::read_bytes(addr, 4).ok_or("niet leesbaar")?;
-    Ok(Patch { addr, old, new: new.to_le_bytes().to_vec() })
-}
-
-pub fn set_finances(transfer: Option<i64>, wage: Option<i64>, balance: Option<i64>) -> Result<ClubInfo, String> {
-    let c = chain()?;
-    let clamp = |v: i64| v.clamp(0, i32::MAX as i64) as i32;
-    let mut patches = Vec::new();
-    if let Some(t) = transfer {
-        patches.push(i32_patch(c.finance + FIN_TRANSFER, clamp(t))?);
-    }
-    if let Some(w) = wage {
-        let w = clamp(w);
-        patches.push(i32_patch(c.finance + FIN_WAGE, w)?);
-        // het totale loonbudget mag niet lager zijn dan het loonbudget
-        let total = mem::i32_at(c.finance + FIN_TOTAL_WAGE).unwrap_or(0);
-        if total < w {
-            patches.push(i32_patch(c.finance + FIN_TOTAL_WAGE, w)?);
-        }
-    }
-    if let Some(b) = balance {
-        patches.push(i32_patch(c.finance + FIN_BALANCE, b.clamp(i32::MIN as i64, i32::MAX as i64) as i32)?);
-    }
-    if patches.is_empty() {
-        return club();
-    }
-    apply("financiën", patches)?;
-    club()
-}
-
 // ---- selectie ---------------------------------------------------------------
 
 #[derive(Serialize, Clone)]
@@ -1047,154 +1000,6 @@ pub fn training_squad() -> Result<Vec<PlayerInfo>, String> {
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
-}
-
-fn select(uids: &Option<Vec<u32>>) -> Result<Vec<PlayerInfo>, String> {
-    let all = squad()?;
-    Ok(match uids {
-        None => all,
-        Some(u) => all.into_iter().filter(|p| u.contains(&p.uid)).collect(),
-    })
-}
-
-/// Geneest blessures zoals de game zelf doet: de lijst met huidige blessures leegmaken.
-pub fn heal(uids: &Option<Vec<u32>>) -> Result<usize, String> {
-    let mut patches = Vec::new();
-    for p in select(uids)? {
-        if let Some((hdr, recs)) = injury_list(p.addr) {
-            if recs.is_empty() {
-                continue;
-            }
-            let begin = mem::u64_at(hdr).ok_or("lijst niet leesbaar")?;
-            let end = mem::u64_at(hdr + 8).ok_or("lijst niet leesbaar")?;
-            patches.push(Patch { addr: hdr + 8, old: end.to_le_bytes().to_vec(), new: begin.to_le_bytes().to_vec() });
-        }
-    }
-    let n = patches.len();
-    if n > 0 {
-        apply("blessures genezen", patches)?;
-    }
-    Ok(n)
-}
-
-/// Heft schorsingen op (andere afwezigheden, zoals interlands, blijven staan).
-pub fn lift_bans(uids: &Option<Vec<u32>>) -> Result<usize, String> {
-    let mut patches = Vec::new();
-    let mut count = 0;
-    for p in select(uids)? {
-        let Some((hdr, recs)) = absence_list(p.addr) else { continue };
-        let kept: Vec<u64> = recs.iter().copied().filter(|e| mem::u16_at(*e + BAN_MARKER) != Some(0xFFFF)).collect();
-        if kept.len() == recs.len() {
-            continue;
-        }
-        count += recs.len() - kept.len();
-        let begin = mem::u64_at(hdr).ok_or("lijst niet leesbaar")?;
-        let end = mem::u64_at(hdr + 8).ok_or("lijst niet leesbaar")?;
-        let old: Vec<u8> = recs.iter().flat_map(|e| e.to_le_bytes()).collect();
-        let mut new: Vec<u8> = kept.iter().flat_map(|e| e.to_le_bytes()).collect();
-        new.extend_from_slice(&old[new.len()..]);
-        patches.push(Patch { addr: begin, old, new });
-        let new_end = begin + 8 * kept.len() as u64;
-        patches.push(Patch { addr: hdr + 8, old: end.to_le_bytes().to_vec(), new: new_end.to_le_bytes().to_vec() });
-    }
-    if !patches.is_empty() {
-        apply("schorsingen opgeheven", patches)?;
-    }
-    Ok(count)
-}
-
-/// Moraal naar 20 (top) en de redenen om ontevreden te zijn weg, zoals FMRTE's "Inspire".
-pub fn inspire(uids: &Option<Vec<u32>>, morale: u8, clear_unhappiness: bool) -> Result<usize, String> {
-    let l = layout();
-    let morale = morale.clamp(1, 20);
-    let mut patches = Vec::new();
-    let mut n = 0;
-    for p in select(uids)? {
-        let mut touched = false;
-        let cur = mem::u8_at(p.addr + l.p_morale).ok_or("moraal niet leesbaar")?;
-        if !(1..=20).contains(&cur) {
-            continue; // past niet bij wat we verwachten: niet aankomen
-        }
-        if cur != morale {
-            patches.push(Patch { addr: p.addr + l.p_morale, old: vec![cur], new: vec![morale] });
-            touched = true;
-        }
-        if clear_unhappiness {
-            if let Some(ct) = player_contract(p.addr, p.shift) {
-                let reasons = mem::u64_at(ct + CONTRACT_UNHAPPINESS).unwrap_or(0);
-                if reasons != 0 {
-                    patches.push(Patch { addr: ct + CONTRACT_UNHAPPINESS, old: reasons.to_le_bytes().to_vec(), new: 0u64.to_le_bytes().to_vec() });
-                    touched = true;
-                }
-            }
-        }
-        if touched {
-            n += 1;
-        }
-    }
-    if !patches.is_empty() {
-        apply("moraal/happiness", patches)?;
-    }
-    Ok(n)
-}
-
-// ---- spelregels van de manager (vlaggen van FM's in-game editor) --------------------------
-//
-// FM's in-game editor kent per manager "Allow squad registration anytime" en "Allow squad numbers
-// anytime": bits in een u32 op manager+0x3FC (Windows; gevonden op 8 nov 2026 door de editor-actie
-// TEAM_CONTAINER_ALLOW_SQUAD_REGISTRATION_ANYTIME_ACTION te disassembleren: die zet of wist het bit
-// op het object dat de HUMAN-record teruggeeft, en dat is het managerobject zelf). Het subobject op
-// manager+0x440 is het HUMAN_NON_PLAYER-deel met de vtable die de editor gebruikt; dat is de
-// controle vóór het schrijven. Of een gezet bit "altijd toestaan" betekent, is afgeleid uit de
-// actie (standaard staat het bit uit); de gebruiker ziet het in FM's registratiescherm.
-
-pub const FLAG_REGISTRATION_ANYTIME: u32 = 0x100;
-pub const FLAG_NUMBERS_ANYTIME: u32 = 0x200;
-const HUMAN_VTABLE_SUB: u64 = 0x440;
-
-#[derive(Serialize)]
-pub struct HumanFlags {
-    pub supported: bool,
-    pub flags: u32,
-    pub registration_anytime: bool,
-    pub numbers_anytime: bool,
-}
-
-fn human_flags_addr() -> Result<u64, String> {
-    let off = layout().human_flags.ok_or("op dit platform nog niet bekend / not known on this platform yet")?;
-    let c = chain()?;
-    let sub = rtti::class_name(c.human + HUMAN_VTABLE_SUB);
-    if !sub.as_deref().is_some_and(|s| s.contains("HUMAN_NON_PLAYER")) {
-        return Err("managerobject ziet er anders uit dan verwacht / manager object looks different than expected".into());
-    }
-    Ok(c.human + off)
-}
-
-pub fn human_flags() -> Result<HumanFlags, String> {
-    let Ok(a) = human_flags_addr() else {
-        chain()?;
-        return Ok(HumanFlags { supported: false, flags: 0, registration_anytime: false, numbers_anytime: false });
-    };
-    let f = mem::u32_at(a).ok_or("vlaggen niet leesbaar / flags not readable")?;
-    Ok(HumanFlags { supported: true, flags: f, registration_anytime: f & FLAG_REGISTRATION_ANYTIME != 0, numbers_anytime: f & FLAG_NUMBERS_ANYTIME != 0 })
-}
-
-/// Zet de editorvlaggen van de manager (alleen wat meegegeven is), met undo.
-pub fn set_human_flags(registration: Option<bool>, numbers: Option<bool>) -> Result<HumanFlags, String> {
-    let a = human_flags_addr()?;
-    let cur = mem::u32_at(a).ok_or("vlaggen niet leesbaar / flags not readable")?;
-    let mut new = cur;
-    for (on, bit) in [(registration, FLAG_REGISTRATION_ANYTIME), (numbers, FLAG_NUMBERS_ANYTIME)] {
-        match on {
-            Some(true) => new |= bit,
-            Some(false) => new &= !bit,
-            None => {}
-        }
-    }
-    if new != cur {
-        apply("spelregels / rules", vec![Patch { addr: a, old: cur.to_le_bytes().to_vec(), new: new.to_le_bytes().to_vec() }])?;
-    }
-    human_flags()
 }
 
 // ---- training -----------------------------------------------------------------
