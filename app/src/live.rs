@@ -18,10 +18,35 @@ use crate::t;
 struct Snapshot {
     club: Option<Value>,
     squad: Option<Vec<Value>>,
+    club_squads: Option<Vec<Value>>,
     teams: Option<Value>,
     message: String,
     error: bool,
     untested: Option<bool>,
+    /// hangi manager/takım için okundu: takım bu arada değiştiyse kadro atılır (eski takımın kadrosu
+    /// yeni takımın listesine karışmasın)
+    choice: Option<(Option<u32>, Option<usize>)>,
+}
+
+/// Bir manager/takımın son okunan verisi: takım değişince saklanır, geri dönünce hemen gösterilir
+/// (arka planda tazelenir), boş ekran yerine.
+#[derive(Default)]
+struct TeamCache {
+    squad: Vec<Value>,
+    training: Option<Outcome>,
+    fm_had: HashMap<NaiveDate, [u16; 3]>,
+    reverted_days: HashSet<NaiveDate>,
+}
+
+type Choice = (Option<u32>, Option<usize>);
+
+/// Sonuç: takvim okundu/yazıldı. `choice` = işin başladığı manager/takım; takım bu arada değiştiyse
+/// sonuç (eski takımın takvimi) gösterilmez.
+struct TrainResult {
+    write: bool,
+    auto: bool,
+    choice: (Option<u32>, Option<usize>),
+    result: Result<Outcome, String>,
 }
 
 /// Regel in het logboek van de trainingspagina.
@@ -55,8 +80,7 @@ pub struct LiveState {
     pub fm_had: HashMap<NaiveDate, [u16; 3]>,
     pub club: Option<Value>,
     pub squad: Vec<Value>,
-    /// Incremented whenever fresh understanding/squad data arrives from FM memory.
-    pub memory_rev: u64,
+    pub club_squads: Vec<Value>,
     pub training: Option<Outcome>,
     pub status: String,
     pub status_error: bool,
@@ -77,8 +101,16 @@ pub struct LiveState {
     pub youth_dev_mode: bool,
     tactics_rx: Option<mpsc::Receiver<Result<Value, String>>>,
     rx: Option<mpsc::Receiver<Snapshot>>,
-    train_rx: Option<mpsc::Receiver<(bool, bool, Result<Outcome, String>)>>,
+    train_rx: Option<mpsc::Receiver<TrainResult>>,
     last_auto: Option<Instant>,
+    /// takvimi yalnızca okumak için son deneme ("Bu hafta" ve Takvim, otomatik takip kapalıyken de)
+    last_overview: Option<Instant>,
+    /// FM'nin son okunan oyun tarihi; takım değişince takvim boşalır ama bu kalır ("Bu hafta" yedeği)
+    pub game_today: Option<NaiveDate>,
+    /// diğer takımların son okunan kadro ve takvimi
+    team_cache: HashMap<Choice, TeamCache>,
+    /// gösterilen takvim önbellekten geldi: arka planda bir kez salt okuyarak tazele
+    training_stale: bool,
     last_poll: Option<Instant>,
 }
 
@@ -94,7 +126,7 @@ impl Default for LiveState {
             fm_had: HashMap::new(),
             club: None,
             squad: Vec::new(),
-            memory_rev: 0,
+            club_squads: Vec::new(),
             training: None,
             status: String::new(),
             status_error: false,
@@ -111,6 +143,10 @@ impl Default for LiveState {
             rx: None,
             train_rx: None,
             last_auto: None,
+            last_overview: None,
+            game_today: None,
+            team_cache: HashMap::new(),
+            training_stale: false,
             last_poll: None,
         }
     }
@@ -176,22 +212,58 @@ impl LiveState {
         self.tactics_rx.is_some()
     }
 
-    /// Een andere manager of een ander team: wat van het vorige team was, vervalt.
+    /// Een andere manager of een ander team. Het vorige team gaat in de cache; van het nieuwe team wordt
+    /// meteen de laatst gelezen kadro/takvim getoond (geen leeg scherm) en op de achtergrond ververst.
     pub fn choose(&mut self, ctx: &egui::Context, choice: (Option<u32>, Option<usize>)) {
         if self.choice != choice {
-            self.squad.clear();
+            let old = TeamCache {
+                squad: std::mem::take(&mut self.squad),
+                training: self.training.take(),
+                fm_had: std::mem::take(&mut self.fm_had),
+                reverted_days: std::mem::take(&mut self.reverted_days),
+            };
+            self.team_cache.insert(self.choice, old);
+            if let Some(c) = self.team_cache.remove(&choice) {
+                self.squad = c.squad;
+                self.training = c.training;
+                self.fm_had = c.fm_had;
+                self.reverted_days = c.reverted_days;
+            }
             self.tactics_error.clear();
         }
+        if self.choice.0 != choice.0 {
+            // başka bir kulübün menajeri: kulübe ait taktik ve takımlar artık geçmez
+            self.club_squads.clear();
+            self.tactics = None;
+        }
         self.choice = choice;
-        self.training = None;
-        self.fm_had.clear();
-        self.reverted_days.clear();
-        self.tactics = None;
+        self.training_stale = self.training.is_some();
         self.last_auto = Some(Instant::now());
+        // yeni takımın takvimini otomatik işten (8 sn sonra, yazar) önce salt okuyarak yükle
+        self.last_overview = None;
         self.last_poll = None;
         // loopt er nog een opdracht voor het vorige team, dan volgt de verversing daarna vanzelf
         if !self.busy() {
             self.refresh(ctx, "", None);
+        }
+    }
+
+    /// Bir takımın (kulübün takım listesindeki yer; None = kendi takım) son okunan takvimi: seçili takım
+    /// için güncel takvim, diğerleri için önbellekteki. Bilinmiyorsa None.
+    pub fn training_for(&self, slot: Option<usize>) -> Option<&Outcome> {
+        if slot == self.choice.1 {
+            self.training.as_ref()
+        } else {
+            self.team_cache.get(&(self.choice.0, slot)).and_then(|c| c.training.as_ref())
+        }
+    }
+
+    /// "Kadroyu yenile": şimdi yenile, bir iş sürüyorsa o biter bitmez (sıradaki bağlantı kontrolünde).
+    pub fn request_refresh(&mut self, ctx: &egui::Context) {
+        if self.busy() {
+            self.last_poll = None;
+        } else {
+            self.refresh(ctx, t!("verversen", "refresh", "yenile"), None);
         }
     }
 
@@ -256,7 +328,7 @@ impl LiveState {
         let allow = self.allow_untested;
         let choice = self.effective_choice();
         std::thread::spawn(move || {
-            let mut snap = Snapshot::default();
+            let mut snap = Snapshot { choice: Some(choice), ..Default::default() };
             // eerst de keuze van de gebruiker doorgeven (oudere modules kennen dit niet: geen probleem)
             let _ = agent::request(json!({"cmd": "allow_untested", "on": allow}));
             // welke manager en welk team: vóór al het andere, zodat club en selectie erbij horen
@@ -285,19 +357,13 @@ impl LiveState {
                 {
                     snap.squad = Some(a);
                 }
-                // onbekende FM-versie: de module staat dan op alleen-lezen
+                if let Ok(Value::Array(all)) = agent::request(json!({"cmd": "all_squads"})) {
+                    snap.club_squads = Some(all);
+                }
+                // onbekende FM-versie: alleen ter info; de module controleert elke kalenderschrijfactie zelf
                 if let Ok(p) = agent::request(json!({"cmd": "ping"})) {
                     let untested = p.get("known_build").and_then(|v| v.as_bool()) == Some(false);
                     snap.untested = Some(untested);
-                    let allowed = p.get("untested_writes").and_then(|v| v.as_bool()) == Some(true);
-                    if untested && !allowed && snap.message.is_empty() {
-                        snap.message = t!(
-                            "Deze FM-versie is nog niet getest met FM27 Trainer: alleen lezen. Controleer of club en selectie kloppen met FM; aanpassen kun je in Instellingen aanzetten.",
-                            "This FM build has not been verified with FM27 Trainer yet: read-only. Check that club and squad match FM; you can allow changes in Settings."
-                        )
-                        .into();
-                        snap.error = true;
-                    }
                 }
             }
             let _ = tx.send(snap);
@@ -342,7 +408,7 @@ impl LiveState {
             // de keuze kan net veranderd zijn: nooit in de kalender van het vorige team schrijven
             let _ = select(choice);
             let r = live_training::run(&eff, &settings, write, &skip).map_err(|e| format!("{e:#}"));
-            let _ = tx.send((write, auto, r));
+            let _ = tx.send(TrainResult { write, auto, choice, result: r });
             ctx2.request_repaint();
         });
         self.train_rx = Some(rx);
@@ -362,8 +428,19 @@ impl LiveState {
                 if s.club.is_some() {
                     self.club = s.club;
                 }
-                if let Some(sq) = s.squad {
+                // takım değişmeden önce yola çıkmış bir okuma: kadrosu eski takımın, at ve hemen yeniden oku
+                let stale = s.choice.filter(|c| *c != self.choice);
+                if let Some(c) = stale {
+                    // o takımın önbelleğine yaz (geri dönülünce güncel olsun), bu takım için yeniden oku
+                    if let Some(sq) = s.squad {
+                        self.team_cache.entry(c).or_default().squad = sq;
+                    }
+                    self.last_poll = None;
+                } else if let Some(sq) = s.squad {
                     self.squad = sq;
+                }
+                if let Some(cs) = s.club_squads {
+                    self.club_squads = cs;
                 }
                 if self.connected {
                     self.teams = s.teams;
@@ -390,10 +467,15 @@ impl LiveState {
             }
         }
         if let Some(rx) = &self.train_rx {
-            if let Ok((wrote, auto, r)) = rx.try_recv() {
+            if let Ok(TrainResult { write: wrote, auto, choice, result: r }) = rx.try_recv() {
                 self.train_rx = None;
                 self.last_check = Some(chrono::Local::now());
                 match r {
+                    // takım iş sürerken değişti: eski takımın takvimi; yenisini hemen salt okuyarak yükle
+                    Ok(o) if choice != self.choice => {
+                        self.team_cache.entry(choice).or_default().training = Some(o);
+                        self.last_overview = None;
+                    }
                     Ok(o) => {
                         if wrote {
                             // per week: wat FM had en wat er is teruggezet
@@ -437,7 +519,11 @@ impl LiveState {
                             };
                             self.train_error = false;
                         }
+                        if o.today.is_some() {
+                            self.game_today = o.today;
+                        }
                         self.training = Some(o);
+                        self.training_stale = false;
                     }
                     Err(e) => {
                         self.train_status = e;
@@ -460,9 +546,21 @@ impl LiveState {
         // nieuwe effectiveness → komende weken opnieuw plannen
         // automatische modus: alle komende weken volgens plan houden. FM bouwt een week opnieuw op als
         // de wedstrijden erin veranderen (loting, verplaatsing); dat zetten we hier weer recht.
-        let read_only = self.untested_build && !self.allow_untested;
         // een testopname (FM27_SNAPSHOT) mag nooit iets in FM veranderen
         let snapshot = std::env::var_os("FM27_SNAPSHOT").is_some();
+        // ungeteste build: alleen lezen totdat de gebruiker 'Aanpassen op niet-geteste FM-versie' inschakelt
+        let read_only = self.untested_build && !self.allow_untested;
+        // takvim henüz yüklenmediyse yalnızca oku (write = false): "Bu hafta" FM'nin haftasını göstersin,
+        // bilgisayarın tarihine düşmesin. Otomatik takip kapalıyken ya da yazma kilitliyken de çalışır.
+        // önbellekten gösterilen takvim de (takım değişti) bir kez tazelenir
+        if self.connected
+            && (self.training.is_none() || self.training_stale)
+            && !self.busy()
+            && self.last_overview.is_none_or(|t| t.elapsed().as_secs() >= 30)
+        {
+            self.last_overview = Some(Instant::now());
+            self.training_job(ctx, eff, settings, false, false, true);
+        }
         if auto && !snapshot && self.connected && !read_only && !self.busy() && self.last_auto.is_none_or(|t| t.elapsed().as_secs() >= 8) {
             self.last_auto = Some(Instant::now());
             self.training_job(ctx, eff, settings, true, false, true);
@@ -473,6 +571,16 @@ impl LiveState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn training_for_never_lends_the_selected_teams_calendar_to_another_team() {
+        let mut live = LiveState::default();
+        live.training = Some(Outcome::default()); // A takım seçili, takvimi var
+        assert!(live.training_for(None).is_some());
+        assert!(live.training_for(Some(1)).is_none(), "U19'un takvimi yokken A takımınki kullanılmamalı");
+        live.team_cache.entry((None, Some(1))).or_default().training = Some(Outcome::default());
+        assert!(live.training_for(Some(1)).is_some(), "önbellekteki U19 takvimi kullanılır");
+    }
 
     #[test]
     fn auto_events_record_formats_and_caps_at_20() {

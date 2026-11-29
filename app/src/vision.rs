@@ -786,7 +786,7 @@ fn find_pies_with(img: &RgbaImage, x_start: f32, x_limit: f32, yc: f32, th: f32,
 
     let mut out = Vec::new();
     let mut run: Option<(u32, u32)> = None; // (begin, laatste treffer)
-    let mut finish = |run: Option<(u32, u32)>, out: &mut Vec<GaugeShape>| {
+    let finish = |run: Option<(u32, u32)>, out: &mut Vec<GaugeShape>| {
         if let Some((rs, last)) = run {
             let len = last + 1 - rs;
             if len >= min_run && len <= max_run {

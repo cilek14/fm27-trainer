@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/release-v1.5.0-10b981">
+  <img alt="Version" src="https://img.shields.io/badge/release-v1.5.1-10b981">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-13%2B%20Universal-111111?logo=apple">
   <img alt="License" src="https://img.shields.io/badge/license-GPL--3.0-blue">
@@ -119,7 +119,7 @@ On **Players** and **Tactics**, apply injury-safe individual intensity (`Protect
 | **Steam (macOS Apple Silicon)** | Tested | Tested | Verified on builds `26340721`, `26577676`, `26620374` (`26385295` untested / read-only) |
 | **Steam (macOS Intel)** | Untested | Untested (read-only by default) | All Intel builds mark `writes_tested: false` |
 
-When Football Manager receives a patch and internal memory signatures change, the app automatically switches to **read-only mode** so it never writes bad data into your save. Once you verify that club name and squad look accurate in the app, you can toggle **`Allow writes on untested FM build`** under **`Settings → FM connection`** for the current session (back up your save first).
+When Football Manager receives a patch, the build is no longer in the list of measured builds. The app then locates the data itself and still keeps the training calendar on plan, but only after checking the calendar structure and the old value of every day it changes (a failed step rolls everything back); the Calendar page shows *Untested FM build*. Only if the calendar structure cannot be confirmed do you need **`Allow writes on untested FM build`** under **`Settings → FM connection`** (back up your save first).
 
 ---
 

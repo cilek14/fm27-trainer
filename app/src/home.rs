@@ -90,6 +90,25 @@ pub fn plan_action_for_factor(factor: Factor, days: Option<&[HomeDay; 7]>) -> St
     factor.advice().to_string()
 }
 
+/// FM'nin seans kodunun (kanonik) adı; uygulamanın tanımadığı bir kod "Dinlenme" değil, koduyla gösterilir
+/// (FM'nin kendi takviminde 209 görüldü, 29 Kas 2026: tablodaki 204–219 boşluğunda).
+fn slot_name(code: u16) -> String {
+    match model::session_by_code(code) {
+        Some(n) => n.to_string(),
+        None => t!(format!("Sessie {code}"), format!("Session {code}"), format!("Seans {code}")),
+    }
+}
+
+/// Takvim yokken (takım değişti, henüz okunmadı) haftanın dayanağı: FM'nin son okunan oyun tarihi;
+/// FM'ye hiç bağlanılmadıysa bilgisayarın tarihi.
+fn game_or_local_today(live: &LiveState) -> NaiveDate {
+    live.training
+        .as_ref()
+        .and_then(|o| o.today)
+        .or(live.game_today)
+        .unwrap_or_else(|| Local::now().date_naive())
+}
+
 fn build_week_summary(eff: &Effectiveness, has_data: bool, settings: &PlannerSettings, live: &LiveState) -> Option<HomeWeek> {
     if let Some(o) = &live.training {
         let today = o.today;
@@ -110,11 +129,7 @@ fn build_week_summary(eff: &Effectiveness, has_data: bool, settings: &PlannerSet
                 let date = w.start + Duration::days(d as i64);
                 let codes = w.planned.get(d).copied().unwrap_or([300, 300, 300]);
                 let cur = w.current.get(d).copied().unwrap_or(codes);
-                let slots = [
-                    model::session_by_code(codes[0]).unwrap_or("Rest").to_string(),
-                    model::session_by_code(codes[1]).unwrap_or("Rest").to_string(),
-                    model::session_by_code(codes[2]).unwrap_or("Rest").to_string(),
-                ];
+                let slots = [slot_name(codes[0]), slot_name(codes[1]), slot_name(codes[2])];
                 let past = today.is_some_and(|t| date <= t);
                 let changed = cur != codes && w.editable[d] && !past;
                 vec_days.push(HomeDay { date, slots, changed, past });
@@ -149,7 +164,7 @@ fn build_week_summary(eff: &Effectiveness, has_data: bool, settings: &PlannerSet
         return None;
     }
 
-    let monday = planner::monday_of(Local::now().date_naive());
+    let monday = planner::monday_of(game_or_local_today(live));
     let mut matches = [false; 7];
     matches[6] = true;
     let cal_week = CalendarWeek {
@@ -294,17 +309,25 @@ pub fn render(
     let week_start = week
         .as_ref()
         .map(|w| w.start)
-        .unwrap_or_else(|| planner::monday_of(Local::now().date_naive()));
+        .unwrap_or_else(|| planner::monday_of(game_or_local_today(live)));
     let busy = live.busy();
     let can_apply = live.connected && !busy;
 
+    // takvim FM'den okundu mu: değilse tarih aralığı yerine durum (bilgisayarın tarihi FM'nin haftası değil)
+    let week_read = week.as_ref().is_some_and(|w| w.is_live);
+    let week_label = if week_read {
+        format_week_range(week_start)
+    } else if live.connected && busy {
+        t!("wordt uit FM gelezen…", "reading from FM…", "FM'den okunuyor…").to_string()
+    } else {
+        t!("nog niet gelezen", "not read yet", "henüz okunmadı").to_string()
+    };
+    // önizlemenin günlerinde tarih yalnızca FM'nin oyun tarihi biliniyorsa
+    let show_dates = week_read || live.game_today.is_some();
+
     // 1. Başlık satırı
     ui.horizontal(|ui| {
-        ui.label(theme::title(format!(
-            "{} · {}",
-            t!("Deze week", "This week", "Bu hafta"),
-            format_week_range(week_start)
-        )));
+        ui.label(theme::title(format!("{} · {}", t!("Deze week", "This week", "Bu hafta"), week_label)));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if has_data {
                 if theme::primary_button(
@@ -638,7 +661,9 @@ pub fn render(
                 for (d, day) in w.days.iter().enumerate() {
                     let col_ui = &mut cols[d];
                     col_ui.label(theme::col_header(crate::i18n::weekday_short(d)));
-                    col_ui.label(theme::faint(crate::i18n::date_short(day.date)));
+                    if show_dates {
+                        col_ui.label(theme::faint(crate::i18n::date_short(day.date)));
+                    }
                     col_ui.add_space(4.0);
                     for s in &day.slots {
                         let c = if s == "Match" {
@@ -753,6 +778,15 @@ pub fn render(
 mod tests {
     use super::*;
     use crate::i18n::{self, Lang};
+
+    #[test]
+    fn unknown_session_codes_are_not_shown_as_rest() {
+        // FM'de doğrulandı (29 Kas 2026): 17 Ağu 2027'nin 3. seansı 236 = "Geçiş Oyunu – Pres"
+        assert_eq!(slot_name(236), "Transition - Press");
+        // FM'nin kendi takviminde görülen, tabloda olmayan kod: koduyla, "Rest" değil
+        let s = slot_name(209);
+        assert!(s.contains("209") && s != "Rest", "{s}");
+    }
 
     #[test]
     fn formats_week_range_same_and_cross_month() {

@@ -73,6 +73,7 @@ pub enum IntensityProfile {
 }
 
 impl IntensityProfile {
+    #[cfg(test)]
     pub const ALL: [Self; 3] = [Self::Protective, Self::Balanced, Self::Development];
 
     pub fn label(self) -> &'static str {
@@ -171,13 +172,6 @@ impl AdditionalFocus {
             Self::GkHandling => &["handling", "aerial_reach", "command_of_area"],
             Self::GkDistribution => &["kicking", "passing", "throwing"],
         }
-    }
-
-    pub fn is_physical(self) -> bool {
-        matches!(
-            self,
-            Self::Quickness | Self::Endurance | Self::Strength | Self::AgilityAndBalance
-        )
     }
 
     /// FM27'nin canlı `focus_options` sözlüğünden eşleşen `(option_id, name)` çiftini bulur.
@@ -420,6 +414,8 @@ pub struct ParsedBepInEx {
     pub focus_options: HashMap<i32, String>,
     pub pos_role_options: Vec<PosRoleOption>,
     pub oop_role_options: HashMap<i64, String>,
+    /// FM'de bireysel antrenmanı şu an değiştirilemeyen oyuncular ve nedeni (köprünün `training_blocked`'ı)
+    pub training_blocked: HashMap<u32, String>,
     pub session_ready: bool,
 }
 
@@ -503,6 +499,9 @@ impl UnifiedPlayerRow {
 
 pub struct IndividualState {
     pub profile: IntensityProfile,
+    pub first_team_profile: IntensityProfile,
+    pub youth_profile: IntensityProfile,
+    pub team_profiles: HashMap<usize, IntensityProfile>,
     pub bottlenecks: Vec<PlayerBottleneck>,
     pub current_intensities: HashMap<u32, IntensityLevel>,
     pub current_focuses: HashMap<u32, i32>,
@@ -512,6 +511,8 @@ pub struct IndividualState {
     pub pos_role_options: Vec<PosRoleOption>,
     pub oop_role_options: HashMap<i64, String>,
     pub applied_focuses: HashMap<u32, AdditionalFocus>,
+    /// FM'de antrenmanı şu an değiştirilemeyen oyuncular (uygun değil, düzenlenemez, dinlenme/izin)
+    pub training_blocked: HashMap<u32, String>,
     pub role_training_mode: bool,
     pub role_scope: RoleScope,
     pub role_apply_ip: bool,
@@ -526,15 +527,22 @@ pub struct IndividualState {
     pub selection_seeded: bool,
     pub last_cmd_result_utc: String,
     pub last_auto_apply: Option<std::time::Instant>,
+    /// köprüden ekransız okuma istendi (bepinex-read-cmd.json): ne zaman ve hangi oyuncular
+    pub read_requested_at: Option<std::time::Instant>,
+    pub read_requested_ids: Vec<u32>,
+    pub last_read_result_utc: String,
     pub status: String,
     pub status_error: bool,
-    tactics_requested: bool,
+    pub tactics_requested: bool,
 }
 
 impl Default for IndividualState {
     fn default() -> Self {
         Self {
             profile: IntensityProfile::default(),
+            first_team_profile: IntensityProfile::Balanced,
+            youth_profile: IntensityProfile::Development,
+            team_profiles: HashMap::new(),
             bottlenecks: Vec::new(),
             current_intensities: HashMap::new(),
             current_focuses: HashMap::new(),
@@ -544,6 +552,7 @@ impl Default for IndividualState {
             pos_role_options: Vec::new(),
             oop_role_options: HashMap::new(),
             applied_focuses: HashMap::new(),
+            training_blocked: HashMap::new(),
             role_training_mode: true,
             role_scope: RoleScope::default(),
             role_apply_ip: true,
@@ -558,6 +567,9 @@ impl Default for IndividualState {
             selection_seeded: false,
             last_cmd_result_utc: String::new(),
             last_auto_apply: None,
+            read_requested_at: None,
+            read_requested_ids: Vec::new(),
+            last_read_result_utc: String::new(),
             status: String::new(),
             status_error: false,
             tactics_requested: false,
@@ -571,6 +583,60 @@ fn cmd_file() -> PathBuf {
 
 fn cmd_result_file() -> PathBuf {
     crate::data_dir().join("bepinex-intensity-result.json")
+}
+
+/// Köprünün `current_focuses` değerinde "Additional Focus yok" (FM: "Yok"/"None").
+pub const NO_FOCUS: i32 = -1;
+
+/// FM'deki mevcut Additional Focus'un adı: seçenek adı, yoksa "Yok"; bilinmiyorsa None.
+fn focus_cur_name(state: &IndividualState, runtime_id: u32) -> Option<String> {
+    match state.current_focuses.get(&runtime_id)? {
+        &NO_FOCUS => Some(t!("Geen", "None", "Yok").to_string()),
+        id => state.focus_options.get(id).cloned(),
+    }
+}
+
+/// Köprünün ekransız okuma komutu (bridge/TrainingRead.cs): yalnızca okuma, FM'de hiçbir şeyi değiştirmez.
+fn read_cmd_file() -> PathBuf {
+    crate::data_dir().join("bepinex-read-cmd.json")
+}
+
+fn read_result_file() -> PathBuf {
+    crate::data_dir().join("bepinex-read-result.json")
+}
+
+/// Ekransız okumanın tekrar aralığı; kadro değişince hemen yeniden istenir.
+const READ_INTERVAL_SECS: u64 = 90;
+/// Okuma istendikten sonra (köprü cevap verene kadar, en çok bu kadar) otomatik uygulama bekler,
+/// böylece FM'deki gerçek değerlerle karşılaştırır. Ölçüm: 25 oyuncu ~9 sn.
+const READ_HOLD_SECS: u64 = 15;
+
+/// Kulübün bütün takımlarındaki (yoksa kendi kadrodaki) oyuncuların runtime id'leri, sıralı ve tekil.
+pub fn read_request_ids(live: &LiveState) -> Vec<u32> {
+    let rid = |p: &Value| p.get("runtime_id").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let mut ids: Vec<u32> = live
+        .club_squads
+        .iter()
+        .filter_map(|t| t.get("players").and_then(|v| v.as_array()))
+        .flatten()
+        .chain(live.squad.iter())
+        .map(rid)
+        .filter(|&r| r != 0)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+fn read_cmd_payload(ids: &[u32]) -> Value {
+    json!({
+        "runtime_ids": ids,
+        "properties": ["TrainingIntensityOrRest", "TrainingPosition", "AdditionalFocus", "OOPTraining"],
+        // 0 = kökteki Human (menajer): FM Additional Focus ve OOP rolü için bu bağlamı ister
+        "judge_runtime_id": 0,
+        // takımın Taktiksel Verimlilik'i de: FM'de o ekranı açmaya gerek kalmasın
+        "tactical_effectiveness": true,
+    })
 }
 
 fn find_prefix<'a>(obj: &'a Value, prefix: &str) -> Option<&'a Value> {
@@ -701,7 +767,8 @@ pub fn parse_bepinex_individual(root: &Value, squad_names: &HashMap<u32, String>
     if let Some(cf) = root.get("current_focuses").and_then(|v| v.as_object()) {
         for (k, v) in cf {
             if let (Ok(rid), Some(fid)) = (k.parse::<u32>(), v.as_i64()) {
-                if (0..=100).contains(&fid) {
+                // NO_FOCUS (-1): FM'de Additional Focus seçili değil
+                if (NO_FOCUS as i64..=100).contains(&fid) {
                     current_focuses.insert(rid, fid as i32);
                 }
             }
@@ -719,6 +786,15 @@ pub fn parse_bepinex_individual(root: &Value, squad_names: &HashMap<u32, String>
                 if role_id >= 0 && pos_id >= 0 {
                     current_pos_roles.insert(rid, (role_id, pos_id as i32));
                 }
+            }
+        }
+    }
+
+    let mut training_blocked: HashMap<u32, String> = HashMap::new();
+    if let Some(tb) = root.get("training_blocked").and_then(|v| v.as_object()) {
+        for (k, v) in tb {
+            if let (Ok(rid), Some(r)) = (k.parse::<u32>(), v.as_str()) {
+                training_blocked.insert(rid, r.to_string());
             }
         }
     }
@@ -781,6 +857,7 @@ pub fn parse_bepinex_individual(root: &Value, squad_names: &HashMap<u32, String>
             current_focuses,
             current_pos_roles,
             current_oop_roles,
+            training_blocked: training_blocked.clone(),
             focus_options,
             pos_role_options,
             oop_role_options,
@@ -794,6 +871,7 @@ pub fn parse_bepinex_individual(root: &Value, squad_names: &HashMap<u32, String>
             current_focuses,
             current_pos_roles,
             current_oop_roles,
+            training_blocked: training_blocked.clone(),
             focus_options,
             pos_role_options,
             oop_role_options,
@@ -808,6 +886,7 @@ pub fn parse_bepinex_individual(root: &Value, squad_names: &HashMap<u32, String>
             current_focuses,
             current_pos_roles,
             current_oop_roles,
+            training_blocked: training_blocked.clone(),
             focus_options,
             pos_role_options,
             oop_role_options,
@@ -940,6 +1019,7 @@ pub fn parse_bepinex_individual(root: &Value, squad_names: &HashMap<u32, String>
         current_focuses,
         current_pos_roles,
         current_oop_roles,
+        training_blocked: training_blocked.clone(),
         focus_options,
         pos_role_options,
         oop_role_options,
@@ -955,6 +1035,7 @@ pub struct IntensityContext {
 }
 
 /// Sakatlık önleyici akıllı bireysel yoğunluk algoritması (%100 meşru FM yoğunluk seviyeleri + profil + bağlam desteği).
+#[cfg(test)]
 pub fn recommend_intensity(
     age: Option<u8>,
     condition_pct: f32,
@@ -1302,8 +1383,23 @@ pub fn build_squad_recommendations(
     current_map: &HashMap<u32, IntensityLevel>,
     profile: IntensityProfile,
 ) -> (Vec<IntensityRecommendation>, usize) {
-    let today = live.training.as_ref().and_then(|o| o.today);
-    let active_w = live.training.as_ref().and_then(|o| {
+    build_squad_recommendations_for_players(&live.squad, live, live.training.as_ref(), live.is_youth_team_active(), current_map, profile)
+}
+
+/// `training`: bu oyuncuların **kendi takımının** takvimi (maç haftası, maç sonrası günü). Başka bir
+/// takımın takvimiyle hesaplamak (ör. U19'u A takımın maç haftasıyla) öneriyi seçili takıma göre
+/// değiştiriyor ve takım değiştikçe otomatik uygulamayı aynı oyunculara gidip gelen değerler
+/// göndermeye itiyordu. Takvimi bilinmiyorsa (None) maç bilgisi olmadan, tarafsız hesaplanır.
+pub fn build_squad_recommendations_for_players(
+    players: &[Value],
+    live: &LiveState,
+    training: Option<&crate::live_training::Outcome>,
+    is_youth_team: bool,
+    current_map: &HashMap<u32, IntensityLevel>,
+    profile: IntensityProfile,
+) -> (Vec<IntensityRecommendation>, usize) {
+    let today = training.and_then(|o| o.today);
+    let active_w = training.and_then(|o| {
         o.weeks
             .iter()
             .find(|w| today.is_none_or(|t| w.start + chrono::Duration::days(6) >= t))
@@ -1320,7 +1416,7 @@ pub fn build_squad_recommendations(
                 >= 2
     });
     let post_match_day = today.is_some_and(|t| {
-        live.training.as_ref().is_some_and(|o| {
+        training.is_some_and(|o| {
             o.weeks.iter().any(|w| {
                 (0..7).any(|d| {
                     let dt = w.start + chrono::Duration::days(d as i64);
@@ -1349,8 +1445,8 @@ pub fn build_squad_recommendations(
         })
         .unwrap_or_default();
 
-    let mut rows = Vec::with_capacity(live.squad.len());
-    for p in &live.squad {
+    let mut rows = Vec::with_capacity(players.len());
+    for p in players {
         let uid = p.get("uid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
         let runtime_id = p.get("runtime_id").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("?").to_string();
@@ -1365,7 +1461,7 @@ pub fn build_squad_recommendations(
             continue;
         }
 
-        let youth_boost = live.is_youth_team_active()
+        let youth_boost = is_youth_team
             && live.youth_dev_mode
             && profile == IntensityProfile::Balanced
             && age.is_some_and(|a| a <= 21);
@@ -1779,11 +1875,7 @@ pub fn build_unified_player_rows(
             focus_weak_attrs: None,
             focus_reason: None,
             focus_active: false,
-            focus_cur_name: state
-                .current_focuses
-                .get(&r.runtime_id)
-                .and_then(|id| state.focus_options.get(id))
-                .cloned(),
+            focus_cur_name: focus_cur_name(state, r.runtime_id),
         });
     }
 
@@ -1802,21 +1894,17 @@ pub fn build_unified_player_rows(
                 by_rid.insert(f.runtime_id, idx);
             }
             let active_by_applied = state.applied_focuses.get(&f.uid) == Some(&f.focus);
-            let active_by_live = f
-                .focus
-                .match_option_id(&state.focus_options)
+            let matched_opt = f.focus.match_option_id(&state.focus_options);
+            let has_live_focus = state.current_focuses.contains_key(&row.runtime_id);
+            let active_by_live = matched_opt
                 .is_some_and(|(oid, _)| state.current_focuses.get(&row.runtime_id) == Some(&oid));
             row.position = Some(f.natural_pos);
             row.focus_rec = Some(f.focus);
             row.focus_weak_attrs = Some(f.weak_attrs);
             row.focus_reason = Some(f.reason);
-            row.focus_active = active_by_applied || active_by_live;
+            row.focus_active = if has_live_focus { active_by_live } else { active_by_applied };
             if row.focus_cur_name.is_none() {
-                row.focus_cur_name = state
-                    .current_focuses
-                    .get(&row.runtime_id)
-                    .and_then(|id| state.focus_options.get(id))
-                    .cloned();
+                row.focus_cur_name = focus_cur_name(state, row.runtime_id);
             }
         } else {
             let idx = rows.len();
@@ -1827,6 +1915,7 @@ pub fn build_unified_player_rows(
                 by_name.entry(norm).or_insert(idx);
             }
             let active_by_applied = state.applied_focuses.get(&f.uid) == Some(&f.focus);
+            let has_live_focus = state.current_focuses.contains_key(&f.runtime_id);
             let active_by_live = f
                 .focus
                 .match_option_id(&state.focus_options)
@@ -1850,12 +1939,8 @@ pub fn build_unified_player_rows(
                 focus_rec: Some(f.focus),
                 focus_weak_attrs: Some(f.weak_attrs),
                 focus_reason: Some(f.reason),
-                focus_active: active_by_applied || active_by_live,
-                focus_cur_name: state
-                    .current_focuses
-                    .get(&f.runtime_id)
-                    .and_then(|id| state.focus_options.get(id))
-                    .cloned(),
+                focus_active: if has_live_focus { active_by_live } else { active_by_applied },
+                focus_cur_name: focus_cur_name(state, f.runtime_id),
             });
         }
     }
@@ -1904,11 +1989,7 @@ pub fn build_unified_player_rows(
                 focus_weak_attrs: None,
                 focus_reason: None,
                 focus_active: false,
-                focus_cur_name: state
-                    .current_focuses
-                    .get(&b.runtime_id)
-                    .and_then(|id| state.focus_options.get(id))
-                    .cloned(),
+                focus_cur_name: focus_cur_name(state, b.runtime_id),
             });
         }
     }
@@ -1921,6 +2002,22 @@ pub fn build_unified_player_rows(
         } else {
             0x4000_0000 + idx as u32
         };
+    }
+
+    // Genç/rezerv takım seçiliyken yalnızca o takımın oyuncuları: Additional Focus önerileri ve darboğazlar
+    // A takımın taktiğinden ve Taktiksel Verimlilik'ten gelir, kadroya bakmadan satır ekler. Kadro takım
+    // değişince yeniden okunana kadar boştur; o arada A takım oyuncusu göstermektense boş liste.
+    // A takımda da: bağlıyken kadro henüz okunmadıysa (takım değişti) taktik/darboğaz satırlarından
+    // oluşan yarım bir liste yerine boş liste; kadro gelince tam liste
+    if live.is_youth_team_active() || (live.connected && live.squad.is_empty()) {
+        let squad_rids: HashSet<u32> = live
+            .squad
+            .iter()
+            .filter_map(|p| p.get("runtime_id").and_then(|v| v.as_u64()))
+            .map(|r| r as u32)
+            .filter(|&r| r != 0)
+            .collect();
+        rows.retain(|r| squad_rids.contains(&r.runtime_id));
     }
 
     (rows, week_matches)
@@ -2063,21 +2160,142 @@ impl IndividualState {
         }
     }
 
+    pub fn profile_for_slot(&self, slot: Option<usize>) -> IntensityProfile {
+        match slot {
+            None => self.first_team_profile,
+            Some(idx) => self.team_profiles.get(&idx).copied().unwrap_or(self.youth_profile),
+        }
+    }
+
+    pub fn plan_auto_apply(&self, live: &LiveState) -> (Vec<(u32, IntensityLevel)>, Vec<(u32, i32, String)>, Vec<(u32, AdditionalFocus)>) {
+        let mut int_batch: Vec<(u32, IntensityLevel)> = Vec::new();
+        let mut seen_rids: HashSet<u32> = HashSet::new();
+
+        if !live.club_squads.is_empty() {
+            for team in &live.club_squads {
+                let own = team.get("own").and_then(|b| b.as_bool()) == Some(true);
+                let idx = team.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let slot = if own { None } else { Some(idx) };
+                let prof = if live.effective_choice().1 == slot {
+                    self.profile
+                } else {
+                    self.profile_for_slot(slot)
+                };
+                if let Some(players) = team.get("players").and_then(|v| v.as_array()) {
+                    // her takım kendi takvimiyle (seçili takımınkiyle değil)
+                    let (rows, _) = build_squad_recommendations_for_players(
+                        players,
+                        live,
+                        live.training_for(slot),
+                        !own,
+                        &self.current_intensities,
+                        prof,
+                    );
+                    for r in rows {
+                        if !r.injured && r.runtime_id != 0 && !self.training_blocked.contains_key(&r.runtime_id) && r.current != Some(r.recommended) && seen_rids.insert(r.runtime_id) {
+                            int_batch.push((r.runtime_id, r.recommended));
+                        }
+                    }
+                }
+            }
+        } else {
+            let (rows, _) = build_squad_recommendations(live, &self.current_intensities, self.profile);
+            for r in rows {
+                if !r.injured && r.runtime_id != 0 && !self.training_blocked.contains_key(&r.runtime_id) && r.current != Some(r.recommended) && seen_rids.insert(r.runtime_id) {
+                    int_batch.push((r.runtime_id, r.recommended));
+                }
+            }
+        }
+
+        let mut foc_batch: Vec<(u32, i32, String)> = Vec::new();
+        let mut foc_applied: Vec<(u32, AdditionalFocus)> = Vec::new();
+        if !self.focus_options.is_empty() {
+            let focus_recs = build_focus_recommendations(live);
+            for f in focus_recs {
+                // FM bu oyuncunun antrenmanını şu an değiştirmeye izin vermiyor: göndermek boşuna
+                if f.runtime_id == 0 || self.training_blocked.contains_key(&f.runtime_id) {
+                    continue;
+                }
+                if let Some((opt_id, opt_name)) = f.focus.match_option_id(&self.focus_options) {
+                    let matches_live = self.current_focuses.get(&f.runtime_id) == Some(&opt_id);
+                    let already_applied = !self.current_focuses.contains_key(&f.runtime_id)
+                        && self.applied_focuses.get(&f.uid) == Some(&f.focus);
+                    if !matches_live && !already_applied {
+                        foc_batch.push((f.runtime_id, opt_id, opt_name));
+                        foc_applied.push((f.uid, f.focus));
+                    }
+                }
+            }
+        }
+
+        (int_batch, foc_batch, foc_applied)
+    }
+
+    /// Köprüden, bireysel antrenman ekranı açılmadan bütün oyuncuların yoğunluk, pozisyon/rol,
+    /// Additional Focus ve OOP rolünü okumasını ister. Yalnızca okuma: yazma kilidine bağlı değildir.
+    /// Bağlıyken ve köprü hazırken, `READ_INTERVAL_SECS`'te bir ya da kadro değişince.
+    pub fn maybe_request_read(&mut self, live: &LiveState) {
+        let result_utc = std::fs::read_to_string(read_result_file())
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|v| v.get("updated_utc").and_then(|x| x.as_str()).map(str::to_string));
+        if let Some(utc) = result_utc.filter(|u| *u != self.last_read_result_utc) {
+            self.last_read_result_utc = utc;
+            if self.read_requested_at.is_some_and(|t| t.elapsed().as_secs() < 120) {
+                // okuma bitti: otomatik uygulama artık gerçek değerlerle karşılaştırabilir
+                let now = std::time::Instant::now();
+                self.read_requested_at = Some(now.checked_sub(std::time::Duration::from_secs(READ_HOLD_SECS)).unwrap_or(now));
+            }
+        }
+        if !live.connected || !self.session_ready {
+            return;
+        }
+        let ids = read_request_ids(live);
+        if ids.is_empty() {
+            return;
+        }
+        let due = match self.read_requested_at {
+            None => true,
+            Some(t) => t.elapsed().as_secs() >= READ_INTERVAL_SECS || (ids != self.read_requested_ids && t.elapsed().as_secs() >= READ_HOLD_SECS),
+        };
+        if !due || read_cmd_file().exists() {
+            return; // köprü önceki komutu henüz almadı (FM kapalı, eski DLL): üst üste yazma
+        }
+        let _ = std::fs::create_dir_all(crate::data_dir());
+        let path = read_cmd_file();
+        let tmp = path.with_extension("json.tmp");
+        let ok = serde_json::to_string(&read_cmd_payload(&ids))
+            .ok()
+            .is_some_and(|s| std::fs::write(&tmp, s).is_ok() && std::fs::rename(&tmp, &path).is_ok());
+        if ok {
+            self.read_requested_at = Some(std::time::Instant::now());
+            self.read_requested_ids = ids;
+        }
+    }
+
+    /// Okuma istendi ve köprü henüz cevap vermedi (en çok `READ_HOLD_SECS`).
+    pub fn read_pending(&self) -> bool {
+        self.read_requested_at.is_some_and(|t| t.elapsed().as_secs() < READ_HOLD_SECS)
+    }
+
     pub fn maybe_auto_apply(&mut self, live: &LiveState) {
         if !self.auto_apply_intensity || !live.connected || !self.session_ready {
             return;
         }
-        if self.last_auto_apply.is_some_and(|t| t.elapsed().as_secs() < 15) {
+        // FM'deki güncel değerler okunurken bekle; yoksa bilinmeyen değerleri körlemesine yeniden gönderir
+        if self.read_pending() {
             return;
         }
-        let (rows, _) = build_squad_recommendations(live, &self.current_intensities, self.profile);
-        let diff: Vec<(u32, IntensityLevel)> = rows
-            .iter()
-            .filter(|r| !r.injured && r.runtime_id != 0 && r.current != Some(r.recommended))
-            .map(|r| (r.runtime_id, r.recommended))
-            .collect();
+        // ungeteste build: alleen lezen totdat de gebruiker 'Aanpassen op niet-geteste FM-versie' inschakelt
+        if live.untested_build && !live.allow_untested {
+            return;
+        }
+        if self.last_auto_apply.is_some_and(|t| t.elapsed().as_secs() < 8) {
+            return;
+        }
+        let (int_batch, foc_batch, foc_applied) = self.plan_auto_apply(live);
         self.last_auto_apply = Some(std::time::Instant::now());
-        if diff.is_empty() {
+        if int_batch.is_empty() && foc_batch.is_empty() {
             return;
         }
         let mgr_id = live
@@ -2086,12 +2304,34 @@ impl IndividualState {
             .and_then(|c| c.get("manager_runtime_id"))
             .and_then(|v| v.as_u64())
             .unwrap_or(0) as u32;
-        if write_intensity_command(mgr_id, &diff).is_ok() {
-            for (rid, lvl) in diff {
+        // tanı: son otomatik gönderim (kim, uygulamanın bildiği eski değer, yeni değer); tekrar tekrar
+        // gönderilen değerleri bulmak için. Tek dosya, her gönderimde üzerine yazılır.
+        let diag = json!({
+            "utc": chrono::Utc::now().to_rfc3339(),
+            "intensity": int_batch.iter().map(|(r, l)| json!({"rid": r, "from": self.current_intensities.get(r).map(|c| c.code()), "to": l.code()})).collect::<Vec<_>>(),
+            "focus": foc_batch.iter().map(|(r, id, n)| json!({"rid": r, "from": self.current_focuses.get(r), "to": id, "name": n})).collect::<Vec<_>>(),
+        });
+        let _ = std::fs::write(crate::data_dir().join("last-auto-apply.json"), diag.to_string());
+        if write_combined_recommendations(mgr_id, &int_batch, &foc_batch).is_ok() {
+            for (rid, lvl) in int_batch {
                 self.current_intensities.insert(rid, lvl);
+            }
+            for (rid, opt_id, _) in foc_batch {
+                self.current_focuses.insert(rid, opt_id);
+            }
+            for (uid, fc) in foc_applied {
+                self.applied_focuses.insert(uid, fc);
             }
         }
     }
+}
+
+fn fm_unknown(ui: &mut Ui) {
+    ui.label(theme::faint("FM: ?")).on_hover_text(t!(
+        "De bridge heeft de huidige waarde in FM nog niet gezien.",
+        "The bridge has not seen the current value in FM yet.",
+        "Bridge FM'deki mevcut değeri henüz görmedi."
+    ));
 }
 
 /// Oyuncular sayfası: birleşik sıralanabilir tablo + toplu öneri uygulama + taktik rolü kartı.
@@ -2100,6 +2340,7 @@ pub fn render_page(
     ctx: &egui::Context,
     state: &mut IndividualState,
     live: &mut LiveState,
+    team_label: &str,
     on_read_bepinex: &mut bool,
     on_save_prefs: &mut bool,
 ) {
@@ -2130,27 +2371,18 @@ pub fn render_page(
             "Sakatlık riski, taktik puanı, önerilen yoğunluk ve ek odak tek bir sıralanabilir tabloda."
         ),
         |ui| {
-            if live.connected {
-                if theme::button(
-                    ui,
-                    icon::ARROW_COUNTER_CLOCKWISE,
-                    t!("Ververs selectie", "Refresh squad", "Kadroyu yenile"),
-                    !live.busy(),
-                )
-                .clicked()
-                {
-                    refresh_squad = true;
-                }
-                if theme::button(
-                    ui,
-                    icon::BRAIN,
-                    t!("Uit spelmodule lezen", "Read from game plugin", "Oyun eklentisinden oku"),
-                    true,
-                )
-                .clicked()
-                {
-                    *on_read_bepinex = true;
-                }
+            // tek düğme: kadro (agent) + FM'deki antrenman değerleri (köprü) + köprünün dump'ı birlikte
+            if live.connected
+                && theme::button(ui, icon::ARROW_COUNTER_CLOCKWISE, t!("Vernieuwen", "Refresh", "Yenile"), true)
+                    .on_hover_text(t!(
+                        "Selectie en de huidige trainingswaarden opnieuw uit FM27 lezen.",
+                        "Re-read the squad and the current training values from FM27.",
+                        "Kadroyu ve FM'deki güncel antrenman değerlerini yeniden oku."
+                    ))
+                    .clicked()
+            {
+                refresh_squad = true;
+                *on_read_bepinex = true;
             }
         },
     );
@@ -2158,7 +2390,8 @@ pub fn render_page(
     if refresh_squad {
         state.tactics_requested = false;
         state.selection_seeded = false;
-        live.refresh(ctx, t!("verversen", "refresh", "yenile"), None);
+        state.read_requested_at = None; // FM'deki güncel antrenman değerlerini de yeniden oku
+        live.request_refresh(ctx);
     }
 
     if !state.status.is_empty() {
@@ -2226,7 +2459,12 @@ pub fn render_page(
 
     theme::card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(theme::label_strong(t!("Intensiteitsprofiel:", "Intensity profile:", "Yoğunluk profili:")));
+            let prof_lbl = t!(
+                format!("Individuele focus ({team_label}):"),
+                format!("Individual focus ({team_label}):"),
+                format!("Bireysel odak ({team_label}):")
+            );
+            ui.label(theme::label_strong(prof_lbl));
             let prof_opts: [(IntensityProfile, &str); 3] = [
                 (IntensityProfile::Protective, IntensityProfile::Protective.label()),
                 (IntensityProfile::Balanced, IntensityProfile::Balanced.label()),
@@ -2235,6 +2473,7 @@ pub fn render_page(
             if theme::segmented(ui, "intensity_profile", &mut state.profile, &prof_opts) {
                 *on_save_prefs = true;
                 state.selection_seeded = false;
+                state.last_auto_apply = None;
             }
             ui.label(theme::ic(icon::INFO).color(theme::TEXT_FAINT).size(14.0))
                 .on_hover_text(state.profile.description());
@@ -2242,6 +2481,7 @@ pub fn render_page(
             ui.add_space(8.0);
             if theme::toggle(ui, &mut state.auto_apply_intensity).changed() {
                 *on_save_prefs = true;
+                state.last_auto_apply = None;
             }
             ui.label(theme::label_strong(t!(
                 "Automatisch toepassen",
@@ -2554,9 +2794,16 @@ pub fn render_page(
                                 let resp = ui
                                     .horizontal(|ui| {
                                         theme::pill(ui, lvl.short_label(), lvl.color());
-                                        if r.intensity_cur == Some(lvl) {
-                                            ui.label(theme::ic(icon::CHECK_CIRCLE).color(theme::SUCCESS).size(13.0))
-                                                .on_hover_text(t!("Actief in FM", "Active in FM", "FM'de aktif"));
+                                        match r.intensity_cur {
+                                            Some(cur) if cur == lvl => {
+                                                ui.label(theme::ic(icon::CHECK_CIRCLE).color(theme::SUCCESS).size(13.0))
+                                                    .on_hover_text(t!("Actief in FM", "Active in FM", "FM'de aktif"));
+                                            }
+                                            Some(cur) => {
+                                                ui.label(theme::faint(format!("FM: {}", cur.short_label())))
+                                                    .on_hover_text(t!("Huidige waarde in FM", "Current value in FM", "FM'deki mevcut değer"));
+                                            }
+                                            None => fm_unknown(ui),
                                         }
                                     })
                                     .response;
@@ -2576,6 +2823,11 @@ pub fn render_page(
                                         if r.focus_active {
                                             ui.label(theme::ic(icon::CHECK_CIRCLE).color(theme::SUCCESS).size(13.0))
                                                 .on_hover_text(t!("✓ Gezet", "✓ Set", "✓ Seçildi"));
+                                        } else if let Some(cur) = &r.focus_cur_name {
+                                            ui.label(theme::faint(format!("FM: {cur}")))
+                                                .on_hover_text(t!("Huidige waarde in FM", "Current value in FM", "FM'deki mevcut değer"));
+                                        } else {
+                                            fm_unknown(ui);
                                         }
                                     })
                                     .response;
@@ -3335,5 +3587,185 @@ mod tests {
 
         sort_unified_rows(&mut rows, PlayerSortCol::Condition, false);
         assert_eq!(rows[0].name, "Alpha");
+    }
+
+    #[test]
+    fn parses_bepinex_individual_when_tactical_data_is_empty() {
+        let sample = json!({
+            "updated_utc": "2026-11-29T08:17:55Z",
+            "session_ready": true,
+            "current_intensities": { "119413": 2, "119414": 1 },
+            "current_focuses": { "119413": 3 },
+            "focus_options": { "3": "Quickness" },
+            "data": {}
+        });
+        let parsed = parse_bepinex_individual(&sample, &HashMap::new());
+        assert!(parsed.session_ready);
+        assert!(parsed.bottlenecks.is_empty());
+        assert_eq!(parsed.intensities.get(&119413), Some(&IntensityLevel::Double));
+        assert_eq!(parsed.intensities.get(&119414), Some(&IntensityLevel::Normal));
+        assert_eq!(parsed.current_focuses.get(&119413), Some(&3));
+    }
+
+    #[test]
+    fn focus_active_prefers_live_over_stale_applied_cache() {
+        let mut live = LiveState::default();
+        live.squad = vec![
+            json!({ "uid": 10, "runtime_id": 510, "name": "Alpha", "age": 22, "condition": 9000, "sharpness": 8000, "injuries": [] }),
+        ];
+        live.tactics = Some(tactics::Data {
+            current: 0,
+            tactics: Vec::new(),
+            players: vec![mk_player(10, 12, &[("finishing", 9), ("composure", 10), ("long_shots", 8)])],
+            bench: Vec::new(),
+        });
+        let mut state = IndividualState::default();
+        state.focus_options.insert(3, "Shooting".into());
+        state.focus_options.insert(9, "Strength".into());
+        state.applied_focuses.insert(10, AdditionalFocus::Shooting);
+        state.current_focuses.insert(510, 9);
+
+        let (rows, _) = build_unified_player_rows(&live, &state);
+        let alpha = rows.iter().find(|r| r.runtime_id == 510).expect("Alpha row");
+        assert!(!alpha.focus_active, "live focus differs from recommended, so focus_active must be false");
+    }
+
+    #[test]
+    fn plan_auto_apply_uses_per_team_profiles_for_first_team_and_u19() {
+        let mut live = LiveState::default();
+        live.club_squads = vec![
+            json!({
+                "index": 0,
+                "kind": 0,
+                "age_limit": 100,
+                "own": true,
+                "players": [
+                    { "uid": 100, "runtime_id": 600, "name": "FirstTeam Player", "age": 24, "condition": 9000, "sharpness": 8500, "injuries": [] }
+                ]
+            }),
+            json!({
+                "index": 1,
+                "kind": 11,
+                "age_limit": 19,
+                "own": false,
+                "players": [
+                    { "uid": 200, "runtime_id": 601, "name": "U19 Prospect", "age": 18, "condition": 9000, "sharpness": 8500, "injuries": [] }
+                ]
+            }),
+        ];
+
+        let mut state = IndividualState::default();
+        state.first_team_profile = IntensityProfile::Balanced;
+        state.youth_profile = IntensityProfile::Development;
+        state.profile = IntensityProfile::Balanced;
+        state.current_intensities.insert(600, IntensityLevel::Double);
+        state.current_intensities.insert(601, IntensityLevel::Normal);
+
+        let (int_batch, _, _) = state.plan_auto_apply(&live);
+        assert!(
+            int_batch.contains(&(600, IntensityLevel::Normal)),
+            "First Team Balanced (24y, 90%) should revert to Normal: {int_batch:?}"
+        );
+        assert!(
+            int_batch.contains(&(601, IntensityLevel::Double)),
+            "U19 Development (18y, 90%) should upgrade to Double: {int_batch:?}"
+        );
+
+        // FM bu oyuncunun antrenmanını değiştirmeye izin vermiyorsa (ör. dinlenme) komut gitmez
+        let dump = json!({ "session_ready": true, "training_blocked": { "601": "rest" } });
+        state.training_blocked = parse_bepinex_individual(&dump, &HashMap::new()).training_blocked;
+        let (int_batch, _, _) = state.plan_auto_apply(&live);
+        assert!(int_batch.iter().all(|(rid, _)| *rid != 601), "kilitli oyuncuya gönderilmemeli: {int_batch:?}");
+        assert!(int_batch.contains(&(600, IntensityLevel::Normal)));
+    }
+
+    #[test]
+    fn no_additional_focus_is_known_not_unknown() {
+        let sample = json!({
+            "session_ready": true,
+            "current_focuses": { "700": -1, "701": 21, "702": -5 },
+            "focus_options": { "21": "Third Zone" },
+        });
+        let parsed = parse_bepinex_individual(&sample, &HashMap::new());
+        assert_eq!(parsed.current_focuses.get(&700), Some(&NO_FOCUS));
+        assert_eq!(parsed.current_focuses.get(&701), Some(&21));
+        assert!(!parsed.current_focuses.contains_key(&702));
+
+        let mut state = IndividualState::default();
+        state.current_focuses = parsed.current_focuses;
+        state.focus_options.insert(21, "Third Zone".into());
+        assert!(focus_cur_name(&state, 700).is_some(), "Yok, FM: ? değil");
+        assert_eq!(focus_cur_name(&state, 701).as_deref(), Some("Third Zone"));
+        assert_eq!(focus_cur_name(&state, 703), None);
+    }
+
+    #[test]
+    fn youth_team_rows_exclude_first_team_players() {
+        let mut live = LiveState::default();
+        live.choice = (None, Some(1));
+        live.squad = vec![json!({ "uid": 20, "runtime_id": 700, "name": "U19 Prospect", "age": 18, "condition": 9000, "sharpness": 8000, "injuries": [] })];
+        // A takım taktiğindeki oyuncu ve A takım darboğazı: U19 listesinde görünmemeli
+        live.tactics = Some(tactics::Data {
+            current: 0,
+            tactics: Vec::new(),
+            players: vec![mk_player(10, 12, &[("finishing", 6), ("composure", 6), ("long_shots", 6)])],
+            bench: Vec::new(),
+        });
+        let mut state = IndividualState::default();
+        state.bottlenecks.push(PlayerBottleneck {
+            runtime_id: 510,
+            name: "First Team".into(),
+            overall: 40.0,
+            understanding: Some(40.0),
+            capability: None,
+            role_suitability: None,
+            buy_in: None,
+            weakest_label: "Understanding",
+            weakest_score: 40.0,
+            advice: "Drill",
+        });
+        let (rows, _) = build_unified_player_rows(&live, &state);
+        assert_eq!(rows.iter().map(|r| r.runtime_id).collect::<Vec<_>>(), vec![700]);
+
+        // kadro henüz okunmadıysa (takım yeni değişti) A takım oyuncusu yerine boş liste
+        live.squad.clear();
+        let (rows, _) = build_unified_player_rows(&live, &state);
+        assert!(rows.is_empty());
+
+        // A takıma dönüldü, bağlı ama kadro henüz okunmadı: yarım (yalnızca taktik/darboğaz) liste değil
+        live.choice = (None, None);
+        live.connected = true;
+        let (rows, _) = build_unified_player_rows(&live, &state);
+        assert!(rows.is_empty());
+        // bağlı değilken (çevrimdışı) darboğazlar gösterilmeye devam eder
+        live.connected = false;
+        let (rows, _) = build_unified_player_rows(&live, &state);
+        assert!(rows.iter().any(|r| r.runtime_id == 510));
+    }
+
+    #[test]
+    fn read_request_covers_all_teams_and_asks_manager_as_judge() {
+        let mut live = LiveState::default();
+        live.club_squads = vec![
+            json!({ "index": 0, "own": true, "players": [ { "runtime_id": 600 }, { "runtime_id": 0 } ] }),
+            json!({ "index": 1, "own": false, "players": [ { "runtime_id": 601 }, { "runtime_id": 600 } ] }),
+        ];
+        live.squad = vec![json!({ "runtime_id": 602 })];
+        assert_eq!(read_request_ids(&live), vec![600, 601, 602]);
+
+        let payload = read_cmd_payload(&[600, 601]);
+        assert_eq!(payload["runtime_ids"], json!([600, 601]));
+        assert_eq!(payload["judge_runtime_id"], 0);
+        assert_eq!(payload["tactical_effectiveness"], true);
+        let props: Vec<&str> = payload["properties"].as_array().unwrap().iter().filter_map(|p| p.as_str()).collect();
+        assert_eq!(props, ["TrainingIntensityOrRest", "TrainingPosition", "AdditionalFocus", "OOPTraining"]);
+
+        // okuma beklerken otomatik uygulama durur, süre dolunca serbest
+        let mut state = IndividualState::default();
+        assert!(!state.read_pending());
+        state.read_requested_at = Some(std::time::Instant::now());
+        assert!(state.read_pending());
+        state.read_requested_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(READ_HOLD_SECS));
+        assert!(!state.read_pending());
     }
 }

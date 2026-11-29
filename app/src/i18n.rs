@@ -16,7 +16,30 @@ pub enum Lang {
     De,
 }
 
+#[cfg(not(test))]
 static LANG: AtomicU8 = AtomicU8::new(1);
+
+// Testlerde dil iş parçacığına özel: Rust her testi ayrı bir iş parçacığında çalıştırır; ortak bir dil
+// değişkeni, `i18n::set(Lang::Tr)` yapan bir testin paralel çalışan başka bir testin `t!` sonucunu
+// değiştirmesine yol açıyordu (ara sıra "ST" ≠ "SNT" ile düşen test).
+#[cfg(test)]
+thread_local! {
+    static LANG_T: AtomicU8 = const { AtomicU8::new(1) };
+}
+
+fn store(v: u8) {
+    #[cfg(not(test))]
+    LANG.store(v, Ordering::Relaxed);
+    #[cfg(test)]
+    LANG_T.with(|l| l.store(v, Ordering::Relaxed));
+}
+
+fn load() -> u8 {
+    #[cfg(not(test))]
+    return LANG.load(Ordering::Relaxed);
+    #[cfg(test)]
+    LANG_T.with(|l| l.load(Ordering::Relaxed))
+}
 
 pub fn set(l: Lang) {
     let v = match l {
@@ -28,11 +51,11 @@ pub fn set(l: Lang) {
         Lang::Es => 5,
         Lang::De => 6,
     };
-    LANG.store(v, Ordering::Relaxed);
+    store(v);
 }
 
 pub fn get() -> Lang {
-    match LANG.load(Ordering::Relaxed) {
+    match load() {
         0 => Lang::Nl,
         2 => Lang::Tr,
         3 => Lang::Fr,
@@ -53,10 +76,6 @@ pub fn code(l: Lang) -> &'static str {
         Lang::Es => "es",
         Lang::De => "de",
     }
-}
-
-pub fn is_nl() -> bool {
-    get() == Lang::Nl
 }
 
 pub fn is_tr() -> bool {

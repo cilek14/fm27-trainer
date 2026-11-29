@@ -187,6 +187,13 @@ pub const BUILDS: &[Build] = &[
     // trainingsdag elk met undo en exact terug; verkopen en tactisch begrip als droge controle.
     // Windows en de Intel-helft van deze update: geen profiel, die zoekt de app zelf op (alleen lezen).
     Build { id: "869F5F90-FD89-3606-8AE4-2B4A7F02F324", label: "Steam 26620374 macOS arm64", writes_tested: true, current_date: 0x5781DC8, staff: 0x57A3010, clubs: 0x57A3180 },
+    // ---- Steam 26797085 Windows (fork, 29 nov 2026) ----
+    // Salt okunur ölçüldü (Beşiktaş save'i, 12 Ağustos 2027): `discover` staff/clubs'ı iki kez aynı buldu
+    // (clubs = staff + 0x170). Tarih `discover`'ın penceresinin dışında (staff−date 0x55020, bilinen
+    // Windows build'lerinde 0x564A0); staff'ın önündeki 512 KiB'ta tarih benzeri tek değer buydu ve FM'nin
+    // ekranındaki tarihle aynı. Yazma live test edildi (29 nov 2026, aynı save): set_week ile 13 Ağustos 2027'nin
+    // 2. seansı 6 → 201, FM takviminde görüldü, undo ile hafta birebir geri döndü.
+    Build { id: "PE-6AFF57A2-1849A000", label: "Steam 26797085 Windows", writes_tested: true, current_date: 0x58268E0, staff: 0x587B900, clubs: 0x587BA70 },
     // Intel-helft van de Mac-versie (Intel-Macs, of Apple silicon onder Rosetta): nooit door dit project getest
     Build { id: "0981AB31-AC3B-3D93-944F-47FE4B59CD9E", label: "Steam 26340721 macOS Intel", writes_tested: false, current_date: 0x5C69700, staff: 0x5C89210, clubs: 0x5C89380 },
     Build { id: "94CDDC80-8474-327A-85E0-E4FF95DC6893", label: "Steam 26385295 macOS Intel", writes_tested: false, current_date: 0x5CE3700, staff: 0x5D03230, clubs: 0x5D033A0 },
@@ -979,6 +986,57 @@ pub fn squad() -> Result<Vec<PlayerInfo>, String> {
     squad_of(chain()?.team)
 }
 
+#[derive(Serialize)]
+pub struct TeamSquadInfo {
+    pub index: usize,
+    pub kind: u8,
+    pub age_limit: u8,
+    pub own: bool,
+    pub players: Vec<PlayerInfo>,
+}
+
+/// Seçili kulübün tüm aktif takımlarının (As Takım, U19/U21/B) kadrolarını tek seferde döner.
+pub fn all_squads() -> Result<Vec<TeamSquadInfo>, String> {
+    let c = chain()?;
+    let today = date_via_static().or_else(|| date_via_team(c.team));
+    let teams = club_teams(c.club);
+    let mut allowed = teams.clone();
+    if !allowed.contains(&c.team) {
+        allowed.push(c.team);
+    }
+    let mut out = Vec::new();
+    for (index, t) in teams.into_iter().enumerate() {
+        if mem::u64_at(t + TEAM_CLUB) != Some(c.club) {
+            continue;
+        }
+        let players = if t == c.team {
+            squad_of(c.team).unwrap_or_default()
+        } else if let Some((_, ptrs)) = pointer_list(t + TEAM_PLAYERS, 250) {
+            let mut seen = std::collections::HashSet::new();
+            let mut list: Vec<PlayerInfo> = ptrs
+                .into_iter()
+                .filter_map(|p| read_player_for_teams(p, &allowed, today))
+                .filter(|info| seen.insert(info.uid))
+                .collect();
+            list.sort_by(|a, b| a.name.cmp(&b.name));
+            list
+        } else {
+            Vec::new()
+        };
+        if players.is_empty() {
+            continue;
+        }
+        out.push(TeamSquadInfo {
+            index,
+            kind: mem::u8_at(t + TEAM_KIND).unwrap_or(0),
+            age_limit: mem::u8_at(t + TEAM_AGE_LIMIT).unwrap_or(100),
+            own: t == c.team,
+            players,
+        });
+    }
+    Ok(out)
+}
+
 /// Seçili antrenman takımının (As Takım veya U18/U19/U21/B) kadrosunu döner.
 pub fn training_squad() -> Result<Vec<PlayerInfo>, String> {
     let c = chain()?;
@@ -1069,7 +1127,9 @@ pub fn game_date() -> Result<FmDate, String> {
     d.ok_or_else(|| "spel-datum niet leesbaar / game date not readable".into())
 }
 
-/// Een sessiecode zoals FM27 ze kent (0–7, 100–108, 200–203, 220–244, 300–304, 320–322, 400–402, 500, 600).
+/// Of een sessiecode in een veilig bereik valt: bewust ruim, alles tot en met 600 (FM27's codes: 0–10,
+/// 100–109, 200–203, 220–244, 300–304, 320–322, 400–402, 500, 600; FM's eigen kalender gebruikt ook 209).
+/// Een strengere lijst zou weken met een onbekende (nieuwe) code afkeuren; set_week laat zo'n dag ongemoeid.
 fn known_code(c: u16) -> bool {
     c <= 600
 }
@@ -1249,13 +1309,12 @@ pub fn set_week(start: FmDate, days: &[[u16; 3]]) -> Result<usize, String> {
     if days.len() != 7 {
         return Err("een week heeft 7 dagen".into());
     }
+    // Test edilmemiş FM sürümünde, kullanıcı izin vermedikçe yazma yok. Eskiden takvimde ≥ 2 geçerli
+    // hafta varsa izinsiz yazılıyordu; kilit artık yalnızca uygulamaya bağlı değil, agent'ta da tam.
+    writes_allowed()?;
     let c = chain()?;
     let hdr = training_weeks_header(training_team(&c))?;
     let list = weeks_header_ok(hdr).ok_or("weeklijst niet leesbaar")?;
-    let (_, tested) = build();
-    if !tested && !allow_untested() && list.len() < 2 {
-        writes_allowed()?;
-    }
     let today = game_date()?;
     let rec = list
         .into_iter()

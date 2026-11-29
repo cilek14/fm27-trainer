@@ -53,6 +53,34 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
 - Sürüm: `docs/RELEASING.md` (sürümü `app/` ve `agent/` Cargo.toml'da artır, `v*` etiketi → GitHub Actions
   Windows zip + macOS DMG + SHA256SUMS; köprü DLL'i elle yüklenir). Etiket/release yalnızca kullanıcı isterse.
 
+## Fork ölçümleri
+
+- **Steam 26797085 Windows** = `PE-6AFF57A2-1849A000` (29 Kas 2026, Beşiktaş save'i, 12 Ağustos 2027): staff
+  `0x587B900`, clubs `0x587BA70`, tarih `0x58268E0`. Salt okunur ölçüldü; `discover` staff/clubs'ı buldu ama tarihi
+  bulamadı (staff−tarih `0x55020`, eski Windows build'lerinde `0x564A0`: ±0x400 penceresinin dışında). Tarih,
+  staff'ın önündeki 512 KiB'ta tarih benzeri tek değerdi ve FM ekranıyla aynı. **Yazma live test edildi** (aynı gün,
+  aynı save, uygulama kapalı): `set_week` ile 13 Ağustos 2027 Cuma'nın 2. seansı 6 → 201, geri okumada yalnızca o gün
+  değişti, FM takviminde görüldü, `undo` ile hafta birebir geri döndü. Bu yüzden `writes_tested: true`; uygulamanın
+  yazma kilidi (`untested_build && !allow_untested`, `live.rs`/`individual.rs`) profili olmayan build'ler için duruyor.
+  Test: `build_26797085_profile_is_write_tested`. Agent'ta `set_week` de test edilmemiş build'de izin
+  (`allow_untested`) olmadan yazmaz (29 Kas 2026'ya kadar takvim ≥ 2 hafta geçerliyse kilitsiz yazıyordu; test
+  `unknown_*_build_discovers_lists`). Agent'ın ham `write` komutu kaldırıldı.
+- **Bridge 0.9.2: ekransız bireysel antrenman okuma** (`bridge/TrainingRead.cs`, 29 Kas 2026, aynı save; 46 oyuncu ×
+  4 property, 12 sn, 184/184). Uygulama (`maybe_request_read`, 90 sn'de bir / kadro değişince) `bepinex-read-cmd.json`
+  yazar; bridge FM'nin bağlama ağacına geçici `FM27TrainerRead` dalı açar (`Team` = kökteki `Human.Team`, `judge` =
+  kökteki `Human`, `p<id>` = `FM.UI.PlayerTrainingReference`; düz `InteropReference` ile FM işleyici aramıyor) ve
+  `TrainingIntensityOrRest`, `TrainingPosition`, `AdditionalFocus`, `OOPTraining`'e `BindOneShot` ile bağlanır. Judge
+  olmadan Focus/OOP için kanal açılmıyor; menajer ile 11323 (ekrandaki kişi) aynı sonucu verdi. Yoğunluk kaydın üst
+  seviyesindeki `IndividualTrainingIntensity`'de; Focus "Yok" = -1 (`NO_FOCUS`). SendEvent yok, oyun verisi
+  değişmez. Açık: OOP "Yok" görünen oyuncularda değer farklı (50, 512, 8, -32768); anlamı çözülmedi.
+  Araştırma logu yalnızca `bepinex-probe.flag` varken (`bridge/Probe.cs`). Taktiksel Verimlilik de ekransız
+  okunur (`tactical_effectiveness: true`): `FM.UI.TeamTacticReference` (tür 126, oturum, `1651271022` = 1, takım =
+  `Human.Team`'in `1685218662` çifti) → `TacticalEffectiveness`; okumada 185 = 184 oyuncu değeri + 1 TE.
+- **Seans kodları** (`model.rs`, `session_code`): gelişim seansları **200–203 ve 220–244** (204–219 boş). FM'de
+  doğrulandı: 17 Ağu 2027'nin 3. seansı kod 236 = "Geçiş Oyunu – Pres" (`Transition - Press`). Aşağıdaki upstream
+  notundaki "200–228 Footballing Development" **yanlış**. FM'nin kendi (geçmiş sezon) takviminde tabloda olmayan
+  **209** görüldü (A takım, Nisan–Mayıs 2027, 4 gün); anlamı bilinmiyor, "Bu hafta" onu koduyla gösterir.
+
 ## Upstream teknik notları (Hollandaca, referans)
 
 ### Hoe live werkt op Windows

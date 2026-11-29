@@ -510,21 +510,15 @@ pub const SESSIONS: &[Session] = &[
     s("Tactical Understanding OOP", Category::TacticalUnderstanding, 8, [-1, 0, 0, -1, 1]),
 ];
 
-impl Session {
-    /// Belasting 0 (rust) … 6 (zwaar): hoe negatief het effect op conditie en vermoeidheid is.
-    pub fn load(&self) -> i32 {
-        (-(self.effects[0] as i32) - self.effects[1] as i32).max(0)
-    }
-}
-
 pub fn session(name: &str) -> Option<&'static Session> {
     SESSIONS.iter().find(|s| s.name == name)
 }
 
 /// Interne sessiecode van FM27 (`game_plugin.dll` doğrulaması):
-/// - Tactical Understanding: 0–7 (genel IP/OOP/TU: 8–10)
-/// - Match Preparation: 100–108 (genel: 109)
-/// - Footballing Development: 200–203 (Individual + Ball Work), 220–244 (diğer 25 seans; 204–219 boş!)
+/// - Tactical Understanding: 0–7. Genel SI-preset seçimleri ("Match Preparation", "Tactical Understanding IP/OOP";
+///   FM'de muhtemelen 8–10 ve 109) burada kodsuz: planlayıcı onları seçmez, FM'ye de yazılmaz (doğrulanmadı).
+/// - Match Preparation: 100–108
+/// - Footballing Development: 200–203 (Individual + Ball Work), 220–244 (diğer 25 seans; 236 = Transition - Press FM'de doğrulandı). 204–219 tabloda yok; FM'nin kendi takviminde 209 görüldü (anlamı bilinmiyor)
 /// - Physical & Recovery: 300–304, Inter-match (IM): 320–322 (305–319 boş!)
 /// - Extra-Curricular: 400–402, Match: 500, Not Available: 600
 pub fn session_code(name: &str) -> Option<u16> {

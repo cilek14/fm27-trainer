@@ -1,4 +1,4 @@
-"""Onderzoekshulp voor FM27 (alleen lezen, tenzij je zelf `write` gebruikt).
+"""Onderzoekshulp voor FM27 (alleen lezen; de module kent geen ruwe schrijfopdracht meer).
 
 Praat met de module van FM27 Trainer:
 - macOS: via de socket van de module die met FM meedraait (~/Library/Application Support/FM27 Trainer/agent.sock);

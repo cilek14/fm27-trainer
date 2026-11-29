@@ -117,7 +117,34 @@ pub fn c_string(addr: u64, max: usize) -> Option<String> {
 }
 
 /// De native kern van FM27: game_plugin (macOS) of game_plugin.dll (Windows).
+///
+/// Onthouden per proces (pid): `images()` loopt elke module van fm.exe langs (naam + PE-kop), op
+/// Windows ~0,25 s per keer, en bijna elke opdracht vraagt dit een paar keer op. Een geladen
+/// game_plugin verandert niet zolang hetzelfde FM-proces draait; een nieuwe pid = opnieuw zoeken.
+/// Gemeten 29 nov 2026 (Windows, Steam 26797085): `game_date` 0,25 s → zie CLAUDE.md.
 pub fn game_plugin() -> Option<Image> {
+    #[cfg(not(test))]
+    {
+        static CACHE: std::sync::Mutex<Option<(u32, Image)>> = std::sync::Mutex::new(None);
+        let p = pid();
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cp, img)) = cache.as_ref()
+            && p != 0
+            && *cp == p
+        {
+            return Some(img.clone());
+        }
+        let found = find_game_plugin();
+        if p != 0 {
+            *cache = found.clone().map(|img| (p, img));
+        }
+        found
+    }
+    #[cfg(test)]
+    find_game_plugin()
+}
+
+fn find_game_plugin() -> Option<Image> {
     images().into_iter().find(|i| {
         let file = i.path.rsplit(['/', '\\']).next().unwrap_or("");
         file.eq_ignore_ascii_case("game_plugin") || file.eq_ignore_ascii_case("game_plugin.dll")

@@ -40,15 +40,6 @@ fn data_dir() -> PathBuf {
     }
 }
 
-/// Map van FM27 met saves, tactieken en schema's.
-fn fm_user_dir() -> PathBuf {
-    if cfg!(windows) {
-        home().join("Documents").join("Sports Interactive").join("Football Manager 27")
-    } else {
-        home().join("Library/Application Support/Sports Interactive/Football Manager 27")
-    }
-}
-
 pub(crate) fn effectiveness_file_for(team: Option<usize>) -> PathBuf {
     match team {
         None => data_dir().join("effectiveness.json"),

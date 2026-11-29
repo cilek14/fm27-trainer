@@ -471,6 +471,24 @@ fn unknown_build_is_read_only() {
     assert_eq!(call(json!({"cmd": "ping"})).unwrap()["known_build"], false);
 }
 
+/// Steam 26797085 Windows: profil bilinir ve yazma live test edildi (29 Kas 2026, set_week + undo);
+/// ping `known_build == true` vermeli, uygulamanın yazma kilidi bu build için açılır.
+#[test]
+fn build_26797085_profile_is_write_tested() {
+    let id = "PE-6AFF57A2-1849A000";
+    let b = game::BUILDS.iter().find(|b| b.id == id).expect("profil yok");
+    assert!(b.writes_tested);
+    assert_eq!(b.clubs - b.staff, 0x170);
+    assert_eq!(game::BUILDS.iter().filter(|b| b.id == id).count(), 1);
+    let _g = reset(Abi::Msvc);
+    let base = 0x7FF6_0000_0000u64;
+    with(|s| s.images.push(Image { path: "game_plugin.dll".into(), id: Some(id.into()), start: base, end: base + 0x1000, segments: Vec::new() }));
+    let p = call(json!({"cmd": "ping"})).unwrap();
+    assert_eq!(p["known_build"], true);
+    assert_eq!(p["build_label"], "Steam 26797085 Windows");
+    assert_eq!(p["statics"], "profile");
+}
+
 /// Laadt een PE-bestand in het gesimuleerde geheugen op zijn ImageBase (zoals Windows het mapt).
 fn map_pe(file: &[u8]) -> u64 {
     let u16le = |o: usize| u16::from_le_bytes(file[o..o + 2].try_into().unwrap()) as usize;
@@ -908,6 +926,12 @@ fn unknown_build_discovers(abi: Abi, l: &'static Layout, base: u64, id: &str, st
     let err = game::writes_allowed().unwrap_err();
     assert!(err.contains("getest") || err.contains("tested"), "onbekende build is alleen lezen: {err}");
     assert_eq!(call(json!({"cmd": "ping"})).unwrap()["statics"], "discovered");
+    // takvim birkaç geçerli hafta içerse de izin verilmeden set_week reddedilir ve hiçbir şey yazılmaz
+    let before = call(json!({"cmd": "training_weeks"})).unwrap();
+    let week = &before["weeks"][0];
+    let err = call(json!({"cmd": "set_week", "start": week["start"], "days": vec![[4u16, 5, 1]; 7]})).unwrap_err();
+    assert!(err.contains("getest") || err.contains("tested"), "izin olmadan yazma yok: {err}");
+    assert_eq!(call(json!({"cmd": "training_weeks"})).unwrap()["weeks"], before["weeks"], "takvim değişmemeli");
     call(json!({"cmd": "allow_untested", "on": true})).unwrap();
     assert!(mem::sys::write_raw(base + date_rva, &date_bytes(2027, 76)));
     run_market(&m);
