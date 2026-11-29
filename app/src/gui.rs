@@ -3605,6 +3605,7 @@ impl eframe::App for App {
             self.sync_from_bepinex(false);
             self.individual.poll_result();
             if std::env::var_os("FM27_SNAPSHOT").is_none() {
+                self.individual.maybe_request_read(&self.live);
                 self.individual.maybe_auto_apply(&self.live);
             }
         }

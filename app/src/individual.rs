@@ -529,6 +529,10 @@ pub struct IndividualState {
     pub selection_seeded: bool,
     pub last_cmd_result_utc: String,
     pub last_auto_apply: Option<std::time::Instant>,
+    /// köprüden ekransız okuma istendi (bepinex-read-cmd.json): ne zaman ve hangi oyuncular
+    pub read_requested_at: Option<std::time::Instant>,
+    pub read_requested_ids: Vec<u32>,
+    pub last_read_result_utc: String,
     pub status: String,
     pub status_error: bool,
     pub tactics_requested: bool,
@@ -564,6 +568,9 @@ impl Default for IndividualState {
             selection_seeded: false,
             last_cmd_result_utc: String::new(),
             last_auto_apply: None,
+            read_requested_at: None,
+            read_requested_ids: Vec::new(),
+            last_read_result_utc: String::new(),
             status: String::new(),
             status_error: false,
             tactics_requested: false,
@@ -577,6 +584,58 @@ fn cmd_file() -> PathBuf {
 
 fn cmd_result_file() -> PathBuf {
     crate::data_dir().join("bepinex-intensity-result.json")
+}
+
+/// Köprünün `current_focuses` değerinde "Additional Focus yok" (FM: "Yok"/"None").
+pub const NO_FOCUS: i32 = -1;
+
+/// FM'deki mevcut Additional Focus'un adı: seçenek adı, yoksa "Yok"; bilinmiyorsa None.
+fn focus_cur_name(state: &IndividualState, runtime_id: u32) -> Option<String> {
+    match state.current_focuses.get(&runtime_id)? {
+        &NO_FOCUS => Some(t!("Geen", "None", "Yok").to_string()),
+        id => state.focus_options.get(id).cloned(),
+    }
+}
+
+/// Köprünün ekransız okuma komutu (bridge/TrainingRead.cs): yalnızca okuma, FM'de hiçbir şeyi değiştirmez.
+fn read_cmd_file() -> PathBuf {
+    crate::data_dir().join("bepinex-read-cmd.json")
+}
+
+fn read_result_file() -> PathBuf {
+    crate::data_dir().join("bepinex-read-result.json")
+}
+
+/// Ekransız okumanın tekrar aralığı; kadro değişince hemen yeniden istenir.
+const READ_INTERVAL_SECS: u64 = 90;
+/// Okuma istendikten sonra (köprü cevap verene kadar, en çok bu kadar) otomatik uygulama bekler,
+/// böylece FM'deki gerçek değerlerle karşılaştırır. Ölçüm: 25 oyuncu ~9 sn.
+const READ_HOLD_SECS: u64 = 15;
+
+/// Kulübün bütün takımlarındaki (yoksa kendi kadrodaki) oyuncuların runtime id'leri, sıralı ve tekil.
+pub fn read_request_ids(live: &LiveState) -> Vec<u32> {
+    let rid = |p: &Value| p.get("runtime_id").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let mut ids: Vec<u32> = live
+        .club_squads
+        .iter()
+        .filter_map(|t| t.get("players").and_then(|v| v.as_array()))
+        .flatten()
+        .chain(live.squad.iter())
+        .map(rid)
+        .filter(|&r| r != 0)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+fn read_cmd_payload(ids: &[u32]) -> Value {
+    json!({
+        "runtime_ids": ids,
+        "properties": ["TrainingIntensityOrRest", "TrainingPosition", "AdditionalFocus", "OOPTraining"],
+        // 0 = kökteki Human (menajer): FM Additional Focus ve OOP rolü için bu bağlamı ister
+        "judge_runtime_id": 0,
+    })
 }
 
 fn find_prefix<'a>(obj: &'a Value, prefix: &str) -> Option<&'a Value> {
@@ -707,7 +766,8 @@ pub fn parse_bepinex_individual(root: &Value, squad_names: &HashMap<u32, String>
     if let Some(cf) = root.get("current_focuses").and_then(|v| v.as_object()) {
         for (k, v) in cf {
             if let (Ok(rid), Some(fid)) = (k.parse::<u32>(), v.as_i64()) {
-                if (0..=100).contains(&fid) {
+                // NO_FOCUS (-1): FM'de Additional Focus seçili değil
+                if (NO_FOCUS as i64..=100).contains(&fid) {
                     current_focuses.insert(rid, fid as i32);
                 }
             }
@@ -1795,11 +1855,7 @@ pub fn build_unified_player_rows(
             focus_weak_attrs: None,
             focus_reason: None,
             focus_active: false,
-            focus_cur_name: state
-                .current_focuses
-                .get(&r.runtime_id)
-                .and_then(|id| state.focus_options.get(id))
-                .cloned(),
+            focus_cur_name: focus_cur_name(state, r.runtime_id),
         });
     }
 
@@ -1828,11 +1884,7 @@ pub fn build_unified_player_rows(
             row.focus_reason = Some(f.reason);
             row.focus_active = if has_live_focus { active_by_live } else { active_by_applied };
             if row.focus_cur_name.is_none() {
-                row.focus_cur_name = state
-                    .current_focuses
-                    .get(&row.runtime_id)
-                    .and_then(|id| state.focus_options.get(id))
-                    .cloned();
+                row.focus_cur_name = focus_cur_name(state, row.runtime_id);
             }
         } else {
             let idx = rows.len();
@@ -1868,11 +1920,7 @@ pub fn build_unified_player_rows(
                 focus_weak_attrs: Some(f.weak_attrs),
                 focus_reason: Some(f.reason),
                 focus_active: if has_live_focus { active_by_live } else { active_by_applied },
-                focus_cur_name: state
-                    .current_focuses
-                    .get(&f.runtime_id)
-                    .and_then(|id| state.focus_options.get(id))
-                    .cloned(),
+                focus_cur_name: focus_cur_name(state, f.runtime_id),
             });
         }
     }
@@ -1921,11 +1969,7 @@ pub fn build_unified_player_rows(
                 focus_weak_attrs: None,
                 focus_reason: None,
                 focus_active: false,
-                focus_cur_name: state
-                    .current_focuses
-                    .get(&b.runtime_id)
-                    .and_then(|id| state.focus_options.get(id))
-                    .cloned(),
+                focus_cur_name: focus_cur_name(state, b.runtime_id),
             });
         }
     }
@@ -2148,8 +2192,59 @@ impl IndividualState {
         (int_batch, foc_batch, foc_applied)
     }
 
+    /// Köprüden, bireysel antrenman ekranı açılmadan bütün oyuncuların yoğunluk, pozisyon/rol,
+    /// Additional Focus ve OOP rolünü okumasını ister. Yalnızca okuma: yazma kilidine bağlı değildir.
+    /// Bağlıyken ve köprü hazırken, `READ_INTERVAL_SECS`'te bir ya da kadro değişince.
+    pub fn maybe_request_read(&mut self, live: &LiveState) {
+        let result_utc = std::fs::read_to_string(read_result_file())
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|v| v.get("updated_utc").and_then(|x| x.as_str()).map(str::to_string));
+        if let Some(utc) = result_utc.filter(|u| *u != self.last_read_result_utc) {
+            self.last_read_result_utc = utc;
+            if self.read_requested_at.is_some_and(|t| t.elapsed().as_secs() < 120) {
+                // okuma bitti: otomatik uygulama artık gerçek değerlerle karşılaştırabilir
+                let now = std::time::Instant::now();
+                self.read_requested_at = Some(now.checked_sub(std::time::Duration::from_secs(READ_HOLD_SECS)).unwrap_or(now));
+            }
+        }
+        if !live.connected || !self.session_ready {
+            return;
+        }
+        let ids = read_request_ids(live);
+        if ids.is_empty() {
+            return;
+        }
+        let due = match self.read_requested_at {
+            None => true,
+            Some(t) => t.elapsed().as_secs() >= READ_INTERVAL_SECS || (ids != self.read_requested_ids && t.elapsed().as_secs() >= READ_HOLD_SECS),
+        };
+        if !due || read_cmd_file().exists() {
+            return; // köprü önceki komutu henüz almadı (FM kapalı, eski DLL): üst üste yazma
+        }
+        let _ = std::fs::create_dir_all(crate::data_dir());
+        let path = read_cmd_file();
+        let tmp = path.with_extension("json.tmp");
+        let ok = serde_json::to_string(&read_cmd_payload(&ids))
+            .ok()
+            .is_some_and(|s| std::fs::write(&tmp, s).is_ok() && std::fs::rename(&tmp, &path).is_ok());
+        if ok {
+            self.read_requested_at = Some(std::time::Instant::now());
+            self.read_requested_ids = ids;
+        }
+    }
+
+    /// Okuma istendi ve köprü henüz cevap vermedi (en çok `READ_HOLD_SECS`).
+    pub fn read_pending(&self) -> bool {
+        self.read_requested_at.is_some_and(|t| t.elapsed().as_secs() < READ_HOLD_SECS)
+    }
+
     pub fn maybe_auto_apply(&mut self, live: &LiveState) {
         if !self.auto_apply_intensity || !live.connected || !self.session_ready {
+            return;
+        }
+        // FM'deki güncel değerler okunurken bekle; yoksa bilinmeyen değerleri körlemesine yeniden gönderir
+        if self.read_pending() {
             return;
         }
         // ungeteste build: alleen lezen totdat de gebruiker 'Aanpassen op niet-geteste FM-versie' inschakelt
@@ -3536,5 +3631,50 @@ mod tests {
             int_batch.contains(&(601, IntensityLevel::Double)),
             "U19 Development (18y, 90%) should upgrade to Double: {int_batch:?}"
         );
+    }
+
+    #[test]
+    fn no_additional_focus_is_known_not_unknown() {
+        let sample = json!({
+            "session_ready": true,
+            "current_focuses": { "700": -1, "701": 21, "702": -5 },
+            "focus_options": { "21": "Third Zone" },
+        });
+        let parsed = parse_bepinex_individual(&sample, &HashMap::new());
+        assert_eq!(parsed.current_focuses.get(&700), Some(&NO_FOCUS));
+        assert_eq!(parsed.current_focuses.get(&701), Some(&21));
+        assert!(!parsed.current_focuses.contains_key(&702));
+
+        let mut state = IndividualState::default();
+        state.current_focuses = parsed.current_focuses;
+        state.focus_options.insert(21, "Third Zone".into());
+        assert!(focus_cur_name(&state, 700).is_some(), "Yok, FM: ? değil");
+        assert_eq!(focus_cur_name(&state, 701).as_deref(), Some("Third Zone"));
+        assert_eq!(focus_cur_name(&state, 703), None);
+    }
+
+    #[test]
+    fn read_request_covers_all_teams_and_asks_manager_as_judge() {
+        let mut live = LiveState::default();
+        live.club_squads = vec![
+            json!({ "index": 0, "own": true, "players": [ { "runtime_id": 600 }, { "runtime_id": 0 } ] }),
+            json!({ "index": 1, "own": false, "players": [ { "runtime_id": 601 }, { "runtime_id": 600 } ] }),
+        ];
+        live.squad = vec![json!({ "runtime_id": 602 })];
+        assert_eq!(read_request_ids(&live), vec![600, 601, 602]);
+
+        let payload = read_cmd_payload(&[600, 601]);
+        assert_eq!(payload["runtime_ids"], json!([600, 601]));
+        assert_eq!(payload["judge_runtime_id"], 0);
+        let props: Vec<&str> = payload["properties"].as_array().unwrap().iter().filter_map(|p| p.as_str()).collect();
+        assert_eq!(props, ["TrainingIntensityOrRest", "TrainingPosition", "AdditionalFocus", "OOPTraining"]);
+
+        // okuma beklerken otomatik uygulama durur, süre dolunca serbest
+        let mut state = IndividualState::default();
+        assert!(!state.read_pending());
+        state.read_requested_at = Some(std::time::Instant::now());
+        assert!(state.read_pending());
+        state.read_requested_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(READ_HOLD_SECS));
+        assert!(!state.read_pending());
     }
 }

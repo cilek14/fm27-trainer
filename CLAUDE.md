@@ -61,6 +61,15 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
   staff'ın önündeki 512 KiB'ta tarih benzeri tek değerdi ve FM ekranıyla aynı. `BUILDS`'te **`writes_tested: false`**:
   uygulamanın yazma kilidi (`untested_build && !allow_untested`, `live.rs`/`individual.rs`) buna bağlı; yazma test
   edilmeden `true` yapma. Test: `build_26797085_profile_stays_read_only`.
+- **Bridge 0.9.2: ekransız bireysel antrenman okuma** (`bridge/TrainingRead.cs`, 29 Kas 2026, aynı save; 46 oyuncu ×
+  4 property, 12 sn, 184/184). Uygulama (`maybe_request_read`, 90 sn'de bir / kadro değişince) `bepinex-read-cmd.json`
+  yazar; bridge FM'nin bağlama ağacına geçici `FM27TrainerRead` dalı açar (`Team` = kökteki `Human.Team`, `judge` =
+  kökteki `Human`, `p<id>` = `FM.UI.PlayerTrainingReference`; düz `InteropReference` ile FM işleyici aramıyor) ve
+  `TrainingIntensityOrRest`, `TrainingPosition`, `AdditionalFocus`, `OOPTraining`'e `BindOneShot` ile bağlanır. Judge
+  olmadan Focus/OOP için kanal açılmıyor; menajer ile 11323 (ekrandaki kişi) aynı sonucu verdi. Yoğunluk kaydın üst
+  seviyesindeki `IndividualTrainingIntensity`'de; Focus "Yok" = -1 (`NO_FOCUS`). SendEvent yok, oyun verisi
+  değişmez. Açık: OOP "Yok" görünen oyuncularda değer farklı (50, 512, 8, -32768); anlamı çözülmedi.
+  Araştırma logu yalnızca `bepinex-probe.flag` varken (`bridge/Probe.cs`).
 
 ## Upstream teknik notları (Hollandaca, referans)
 

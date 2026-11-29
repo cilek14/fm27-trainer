@@ -17,7 +17,7 @@ using SI.Interop;
 
 namespace FM27Trainer.Bridge;
 
-[BepInPlugin("com.fm27trainer.bridge", "FM27 Training Assistant Bridge", "0.9.1")]
+[BepInPlugin("com.fm27trainer.bridge", "FM27 Training Assistant Bridge", "0.9.2")]
 public sealed class Plugin : BasePlugin
 {
     internal static ManualLogSource LogSource = null!;
@@ -52,7 +52,14 @@ public sealed class Plugin : BasePlugin
         Directory.CreateDirectory(OutDir);
         _harmony = new Harmony("com.fm27trainer.bridge");
         _harmony.PatchAll(typeof(InteropChannelPatches));
-        Log.LogInfo("FM27 Training Assistant Bridge 0.9.1 loaded. Watching TacticalEffectiveness + Players + Intensity/Focus/Role Events.");
+        _harmony.PatchAll(typeof(TrainingReadPatches));
+        if (ProbePatches.Enabled)
+        {
+            ProbePatches.Active = true;
+            _harmony.PatchAll(typeof(ProbePatches));
+            Log.LogInfo($"Probe log enabled: {ProbePatches.LogPath}");
+        }
+        Log.LogInfo("FM27 Training Assistant Bridge 0.9.2 loaded. Watching TacticalEffectiveness + Players + Intensity/Focus/Role Events; training read on " + TrainingReadPatches.ReadCmdPath);
     }
 }
 
@@ -131,6 +138,11 @@ internal static class InteropChannelPatches
     private const uint KeyOopRoleInner = 1177831020u; // F4Fl
     private const uint KeyPositionId = 1349481321u;   // Posi
 
+    // TrainingIntensityOrRest kaydı: değer üst seviyede IndividualTrainingIntensity (0 yarım, 1 normal,
+    // 2 duble), aynı değer IndividualTrainingIntensityRow alt kaydının PropertyValue'sunda (29 Kas 2026 ölçümü)
+    private const uint KeyIntensityValue = 1936545090u; // IndividualTrainingIntensity
+    private const uint KeyIntensityRow = 1648910647u;   // IndividualTrainingIntensityRow
+
     private const uint KeyOptionId = 1886680684u;     // ptvl
     private const uint KeyOptionName = 1903577654u;
     private const uint KeyConfirmFlagA = 1215644527u; // HuCo
@@ -148,8 +160,8 @@ internal static class InteropChannelPatches
     private static readonly ConcurrentDictionary<string, object> TacticalDumps = new();
     private static readonly object WriteLock = new();
 
-    private static volatile int _sessionId;
-    private static volatile int _managerRefVal;
+    internal static volatile int _sessionId;
+    internal static volatile int _managerRefVal;
     private static long _lastCmdPollMs;
     private static int _lastPlayerCount = -1;
     private static string? _lastEntryKey;
@@ -157,8 +169,9 @@ internal static class InteropChannelPatches
 
     [HarmonyPatch(typeof(InteropDataHandler), nameof(InteropDataHandler.OpenChannel))]
     [HarmonyPostfix]
-    private static void OnOpenChannel(TypedValue source, Bindings.Property property, Bindings.Key key)
+    private static void OnOpenChannel(InteropDataHandler __instance, TypedValue source, Bindings.Property property, Bindings.Key key)
     {
+        TrainingReadPatches.Handler ??= __instance;
         try
         {
             HarvestReferenceContext(source, out var playerRuntimeId);
@@ -202,7 +215,9 @@ internal static class InteropChannelPatches
                 || propName.IndexOf("DropdownRow", StringComparison.OrdinalIgnoreCase) >= 0;
 
             // OOP Rolleri: Genel TrainingRole/TrainingPosition kontrollerinden önce yakala
-            bool isOopRoleProp = propName.IndexOf("OOPTrainingRole", StringComparison.OrdinalIgnoreCase) >= 0
+            // FM27 oyuncu antrenman kanalının adı düz "OOPTraining" (29 Kas 2026 probe ölçümü)
+            bool isOopRoleProp = string.Equals(propName, "OOPTraining", StringComparison.OrdinalIgnoreCase)
+                || propName.IndexOf("OOPTrainingRole", StringComparison.OrdinalIgnoreCase) >= 0
                 || propName.IndexOf("IndividualOOPTrainingRole", StringComparison.OrdinalIgnoreCase) >= 0
                 || propName.IndexOf("PersonTrainingOOPRole", StringComparison.OrdinalIgnoreCase) >= 0
                 || propName.IndexOf("OutOfPossessionTraining", StringComparison.OrdinalIgnoreCase) >= 0
@@ -303,7 +318,7 @@ internal static class InteropChannelPatches
         }
     }
 
-    private static InteropReference BuildPlayerTargetRef(int mgrVal, uint runtimeId)
+    internal static InteropReference BuildPlayerTargetRef(int mgrVal, uint runtimeId)
     {
         var pairs = new Il2CppSystem.Collections.Generic.List<InteropReference.Pair>();
         pairs.Add(new InteropReference.Pair(PairRefType, 77));
@@ -555,7 +570,7 @@ internal static class InteropChannelPatches
 
             if (info.Kind == ChannelKind.PlayerIntensity)
             {
-                if (info.RuntimeId != 0 && TryExtractOptionIdRecursive(value, 0, out var lvlLong) && lvlLong is >= 0 and <= 4)
+                if (info.RuntimeId != 0 && TryExtractIntensity(value, out var lvlLong) && lvlLong is >= 0 and <= 4)
                 {
                     var lvl = (int)lvlLong;
                     if (!CurrentIntensities.TryGetValue(info.RuntimeId, out var prev) || prev != lvl)
@@ -578,7 +593,8 @@ internal static class InteropChannelPatches
             {
                 var added = HarvestOptionsRecursive(value, 0, HarvestFocusOptionsFromRecord);
                 var changed = false;
-                if (info.RuntimeId != 0 && TryExtractOptionIdRecursive(value, 0, out var fidLong) && fidLong is >= 0 and <= 100)
+                // -1 = FM'de Additional Focus yok ("Yok"); bilinen bir değer olarak saklanır, bilinmiyor değil
+                if (info.RuntimeId != 0 && TryExtractOptionIdRecursive(value, 0, out var fidLong) && fidLong is >= -1 and <= 100)
                 {
                     var fid = (int)fidLong;
                     if (!CurrentFocuses.TryGetValue(info.RuntimeId, out var prev) || prev != fid)
@@ -877,6 +893,33 @@ internal static class InteropChannelPatches
         return added;
     }
 
+    private static bool TryExtractIntensity(TypedValue? tv, out long val)
+    {
+        val = -1;
+        if (tv == null || tv.IsNull) return false;
+        try
+        {
+            var rec = tv.Get()?.TryCast<Record>();
+            if (rec != null)
+            {
+                TypedValue? row = null;
+                var en = rec.GetEnumerator();
+                while (en.MoveNext())
+                {
+                    var cur = en.Current;
+                    if (cur.Key == KeyIntensityValue && TryExtractLong(cur.Value, out val))
+                        return true;
+                    if (cur.Key == KeyIntensityRow)
+                        row = cur.Value;
+                }
+                if (row != null && TryExtractOptionIdRecursive(row, 0, out val))
+                    return true;
+            }
+        }
+        catch { }
+        return TryExtractOptionIdRecursive(tv, 0, out val);
+    }
+
     private static bool TryExtractOptionIdRecursive(TypedValue? tv, int depth, out long val)
     {
         val = -1;
@@ -948,7 +991,7 @@ internal static class InteropChannelPatches
         return false;
     }
 
-    private static object? DumpTypedValue(TypedValue? tv, int depth)
+    internal static object? DumpTypedValue(TypedValue? tv, int depth)
     {
         if (tv == null || tv.IsNull) return null;
         if (depth > 8) return "<max-depth>";
