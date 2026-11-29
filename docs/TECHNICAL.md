@@ -4,7 +4,8 @@ The macOS side was measured on **FM27, Steam build 26340721, Apple silicon** (ga
 `F4540355-2186-39CB-9119-C706A6A35346`) and checked against a real save and the running game. The Windows side
 uses the same build's layout as published by FMLibreEditor and was live-tested by this project on 8 November 2026
 (Steam build 26340721, `game_plugin.dll` `PE-6AE565AF-1821C000`, an Ajax save): club, squad, date and calendar
-read correctly, and budgets, morale, injuries, a training day and a sale were each written and undone.
+read correctly, and a training day was written and undone. (Upstream also tested editor writes such as budgets,
+morale and transfers; this fork has removed those commands.)
 
 ## Architecture
 
@@ -45,8 +46,8 @@ simulated memory for tests), `rtti.rs` (Itanium and MSVC RTTI) and `game.rs` (la
   `PE-6AF38E5C-185FA000`) share staff `0x5820858`, clubs `0x58209C8`, date `0x57CA3B8`; Game Pass 0.9.2435.0
   (`PE-6AE8CF77-17969000`) has staff `0x53B7E28`, clubs `0x53B7F98`, date `0x53597C8`; macOS arm64 26385295
   (`2A2D0ED6-…`) and 26577676 (`A8550B47-…`) share staff `0x576EE98`, clubs `0x576F008`, date `0x574DDB8`; the
-  Intel halves are listed too. macOS arm64 26577676 was live-tested on 12 Nov 2026 (reads; budget, morale, one
-  training day, each with undo; sell/buy as dry runs). The Windows builds have writes on by FMLibreEditor's
+  Intel halves are listed too. macOS arm64 26577676 was live-tested on 12 Nov 2026 (reads; one training day with
+  undo). The Windows builds have writes on by FMLibreEditor's
   finding that the object layout is unchanged (not live-tested by this project yet); 26385295 on the Mac and the
   Intel halves are read-only until allowed.
 - Update of 17 Nov 2026 (Steam 26620374): macOS arm64 `869F5F90-FD89-3606-8AE4-2B4A7F02F324` has staff
@@ -54,8 +55,7 @@ simulated memory for tests), `rtti.rs` (Itanium and MSVC RTTI) and `game.rs` (la
   finance block changed: corporate facilities moved from `+0x8A9` to `+0x8AD` (Tottenham 20, Ajax 18; `+0x8A9` is 0
   for every club). `finance_looks_real` required 1–20 at `+0x8A9`, so every manager chain was rejected and the app
   did not connect; it now accepts either place. Balance, budgets and ticket price did not move. Live-tested on
-  the Mac on 17 Nov 2026 (reads match FM's screen; budget, morale, one training day each with undo; sell and
-  understanding as dry runs). Windows and the Intel half have no profile for this update (discovery, read-only)
+  the Mac on 17 Nov 2026 (reads match FM's screen; one training day with undo). Windows and the Intel half have no profile for this update (discovery, read-only)
   and are untested.
 - **Unknown build** (after a patch): `game::statics` looks the statics up itself (`discover`). In all 11 measured
   profiles the clubs pair sits `0x170` after the staff pair, so it scans the image for two pointer-list pairs at
@@ -100,7 +100,7 @@ simulated memory for tests), `rtti.rs` (Itanium and MSVC RTTI) and `game.rs` (la
   Finding a class this way takes about 1.5 s once (the vtables are cached), and a full scan of FM's heap (3.5 GB)
   through `ReadProcessMemory` about 1.5 s in a release build. An unoptimised build is some 40 times slower, so
   the workspace builds the agent crate with `opt-level = 3` in the dev profile as well.
-- `agent/src/tests.rs` runs every command (club, squad, budgets, heal, bans, morale, training, undo) against a
+- `agent/src/tests.rs` runs every command (club, squad, teams, tactics, training, undo) against a
   simulated FM for both layouts, and the MSVC RTTI code against `agent/testdata/rtti_test.dll`, a small MSVC-ABI
   DLL built with clang and lld.
 
@@ -126,7 +126,7 @@ the training calendar and in-game date path were measured for this project.
 
 FM27's *Tactical Understanding* (the successor of tactical familiarity) is stored per player. The layout was
 found by disassembling FM's own in-game editor action `TEAM_MAXIMISE_TACTICAL_UNDERSTANDING_ACTION` in the running
-`game_plugin.dll` (Windows, 8 November 2026; see `agent/src/understanding.rs`). The player points (Windows `+0x100`)
+`game_plugin.dll` (Windows, 8 November 2026). The player points (Windows `+0x100`)
 to a 0xE0-byte record:
 
 | Offset | Content |
@@ -137,9 +137,7 @@ to a 0xE0-byte record:
 
 A player's understanding of a setting is the highest item level minus 1000 per step of distance to that setting,
 with a floor of 1000 (10 %). FM's "maximise" adds 10000 to the items of the manager's tactics and clamps at 10000.
-The app sets every existing item to 10000 and adds the setting most players know for anyone who lacks it, but
-only while FM's list has capacity left (the game's allocator cannot be called from outside); players without a
-record (never trained with the team) are skipped. Live-tested on Windows (Ajax save, 27 players).
+The app does not read or write this record; the layout is kept for reference.
 
 ## Session codes
 

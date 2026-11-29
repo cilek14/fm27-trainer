@@ -82,7 +82,7 @@ On **Players** and **Tactics**, apply injury-safe individual intensity (`Protect
 | ✅ What it does | ❌ What it never does |
 |---|---|
 | Writes weekly training sessions into FM27's calendar | Never boosts player attributes (CA/PA, pace, etc.) |
-| Sets Individual Intensity, Additional Focus & optional role training via native UI events | Never edits morale, condition, fatigue, or match sharpness |
+| Sets Individual Intensity, Additional Focus & optional role training via native UI events | Never edits morale, condition, fatigue, match sharpness, or tactical understanding |
 | Reads squad, fixtures, age, condition, and attributes **read-only** | Never touches budgets, transfers, injuries, or bans |
 
 ---

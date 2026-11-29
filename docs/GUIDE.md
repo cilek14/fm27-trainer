@@ -29,7 +29,7 @@ On a Mac the order **does** matter, because the app has to start FM itself.
 5. Load your save. The app connects by itself.
 
 If you start FM from Steam yourself, reading the Breakdown and planning still work, but the live features
-(training into FM's calendar, budgets, morale, transfers) do not.
+(training into FM's calendar) do not.
 
 ## First use
 

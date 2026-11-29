@@ -200,7 +200,7 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "This FM build is tested." => "Bu FM sürümü doğrulanmıştır.",
         "This is not the tactic in use: FM keeps your starting eleven for that tactic only. So below you only see the best eleven for this tactic." => "Bu aktif taktik değil: FM ilk 11'i sadece aktif taktik için tutar. Aşağıda bu taktik için en iyi 11 gösterilir.",
         "This is not your own team. The app can only plan its training if FM keeps a calendar of its own for it (you run this team's training). The plan uses the values you read last." => "Bu sizin as takımınız değil. Uygulama yalnızca FM'de kendi takvimi olan takımların antrenmanını planlayabilir.",
-        "Those slots go to player development; match preparation stays. Meant for use with \"Keep at 100 %\" for tactical understanding (Squad)." => "Taktik yuvaları oyuncu gelişimine gider; maç hazırlığı kalır. Taktik anlayış yeterince yüksekken gelişime odaklanmak için idealdir.",
+        "Those slots go to player development; match preparation stays." => "Taktik yuvaları oyuncu gelişimine gider; maç hazırlığı kalır. Taktik anlayış yeterince yüksekken gelişime odaklanmak için idealdir.",
         "Thu (EL/ECL)" => "Per (AL/KL)",
         "Too many team, player and opposition instructions. Drop the ones that add little and bring them back later." => "Çok fazla takım, oyuncu ve rakip talimatı var. Az katkı verenleri kaldırıp sonra tekrar ekleyin.",
         "Train the session with the same name (Tactical Understanding group). Set your Primary Trained Tactic to the tactic you play." => "Aynı adlı seansı (Taktik Anlayış grubu) çalıştırın. Birincil Antrenman Taktiğini oynadığınız taktik yapın.",

@@ -16,9 +16,10 @@ konumları, güvenlik kuralları ve ölçümler için referanstır, sürüm/issu
 3. **Uygular:** planı FM takvimine yazar, FM asistanının değişikliklerini geri alır (auto-keep); köprü üzerinden
    bireysel yoğunluk, Additional Focus ve isteğe bağlı rol antrenmanı.
 
-Bütçe, transfer, moral, sakatlık, ceza ve tactical understanding yazan agent komutları (`set_finances`, `heal`,
-`lift_bans`, `inspire`, `sell`, `buy`, `max_understanding`) upstream'den kalmıştır; arayüz bunları **çağırmaz**.
-Uygulamaya bu tür bir yazma yolu ekleme.
+Upstream'in bütçe, transfer, moral, sakatlık, ceza, editör bayrağı ve tactical understanding yazan komutları
+(`set_finances`, `heal`, `lift_bans`, `inspire`, `set_human_flags`, `sell`, `buy`, `max_understanding`) kaldırıldı.
+Agent oyuna yalnızca antrenman takvimini yazar (`set_week`, `undo`). Bu tür bir yazma yolunu geri ekleme;
+aşağıdaki upstream notlarında geçen bu komutlar artık yok.
 
 ## Yapı
 

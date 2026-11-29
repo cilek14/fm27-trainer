@@ -2736,8 +2736,8 @@ impl App {
                     "Taktik yuvaları oyuncu gelişimine gider"
                 )),
                 Some(t!(
-                    "Die plekken gaan naar spelersontwikkeling; wedstrijdvoorbereiding blijft. Bedoeld voor wie het tactisch begrip op 100 % laat houden (Selectie).",
-                    "Those slots go to player development; match preparation stays. Meant for use with \"Keep at 100 %\" for tactical understanding (Squad)."
+                    "Die plekken gaan naar spelersontwikkeling; wedstrijdvoorbereiding blijft.",
+                    "Those slots go to player development; match preparation stays."
                 )),
                 true,
                 |ui| {
