@@ -159,7 +159,13 @@ struct Settings {
     /// Kullanıcı sezon öncesi / kondisyon kampı yoğunluk tarzını en az bir kez seçti mi.
     #[serde(default)]
     preseason_intensity_chosen: bool,
+    /// Seçili takımın plan ayarları (Takvim ve Ayarlar → Planner bunu düzenler, otomatik takip bunu kullanır).
     planner: PlannerSettings,
+    /// Takım başına plan ayarları: "first" = kendi takım, "<n>" = kulübün takım listesindeki yer.
+    /// Takım değişince `planner` buraya yazılır ve yeni takımınki yüklenir; kaydı olmayan takım
+    /// önceki takımın ayarlarıyla başlar.
+    #[serde(default)]
+    team_planners: std::collections::HashMap<String, PlannerSettings>,
 }
 
 impl Default for Settings {
@@ -185,11 +191,32 @@ impl Default for Settings {
             youth_dev_mode: true,
             preseason_intensity_chosen: false,
             planner: PlannerSettings::default(),
+            team_planners: std::collections::HashMap::new(),
         }
     }
 }
 
 impl Settings {
+    fn planner_key(team_slot: Option<usize>) -> String {
+        team_slot.map_or_else(|| "first".to_string(), |i| i.to_string())
+    }
+
+    /// Seçili takımın `planner`'ını takım başına kayda yazar.
+    pub(crate) fn stash_planner(&mut self) {
+        self.team_planners.insert(Self::planner_key(self.training_team), self.planner.clone());
+    }
+
+    /// Başka bir takıma geçer: önce şimdiki takımın ayarlarını saklar, sonra yenisininkini yükler
+    /// (kaydı yoksa şimdiki ayarlarla başlar ve onu kaydeder).
+    pub(crate) fn switch_planner(&mut self, team_slot: Option<usize>) {
+        self.stash_planner();
+        self.training_team = team_slot;
+        if let Some(p) = self.team_planners.get(&Self::planner_key(team_slot)) {
+            self.planner = p.clone();
+        }
+        self.stash_planner();
+    }
+
     pub(crate) fn profile_for_team(&self, team_slot: Option<usize>) -> individual::IntensityProfile {
         match team_slot {
             None => self.intensity_profile,
@@ -618,7 +645,10 @@ impl App {
 
     fn save_settings(&self) {
         let _ = std::fs::create_dir_all(crate::data_dir());
-        if let Ok(s) = serde_json::to_string_pretty(&self.settings) {
+        // düzenlenen plan ayarları seçili takımın kaydına da gitsin
+        let mut settings = self.settings.clone();
+        settings.stash_planner();
+        if let Ok(s) = serde_json::to_string_pretty(&settings) {
             let _ = std::fs::write(settings_file(), s);
         }
     }
@@ -687,7 +717,8 @@ impl App {
 
         let next_team = team;
         self.settings.manager_club = club;
-        self.settings.training_team = next_team;
+        // plan ayarları takım başına: şimdikini sakla, yeni takımınkini yükle
+        self.settings.switch_planner(next_team);
         self.save_settings();
 
         self.eff = crate::load_effectiveness_for(next_team).unwrap_or_default();
@@ -700,11 +731,13 @@ impl App {
         self.year.clear();
         self.tactic_pick = None;
         self.tactics_asked = false;
-        self.individual.bottlenecks.clear();
         self.individual.profile = self.settings.profile_for_team(next_team);
         self.individual.selection_seeded = false;
         self.individual.tactics_requested = false;
         self.live.choose(ctx, (club, next_team));
+        // Oyuncular verisini (darboğazlar, FM'deki değerler) boşaltmak yerine köprünün dump'ından hemen
+        // yeniden kur: yerel bir dosya, FM'ye istek yok
+        self.sync_from_bepinex(false);
     }
 
     // -------------------------------------------------------------------- analyse
@@ -1395,7 +1428,6 @@ impl App {
         let live_busy = self.live.busy();
         let mut refresh_auto = false;
         let mut read = false;
-        let mut read_bep = false;
         let mut file = false;
         let menu_id = ui.make_persistent_id("overview_read_menu");
         theme::page_header(
@@ -1418,18 +1450,8 @@ impl App {
                     egui::PopupCloseBehavior::CloseOnClickOutside,
                     |ui| {
                         ui.set_min_width(240.0);
-                        if theme::button(
-                            ui,
-                            icon::BRAIN,
-                            t!("Uit spelmodule lezen", "Read from game plugin", "Oyun eklentisinden oku"),
-                            !busy,
-                        )
-                        .clicked()
-                        {
-                            read_bep = true;
-                            ui.memory_mut(|m| m.close_popup());
-                        }
-                        ui.add_space(2.0);
+                        // "Oyun eklentisinden oku" kaldırıldı: köprünün dump'ı zaten 1,5 sn'de bir otomatik
+                        // okunuyor, "Güncelle" de önce onu dener
                         if theme::button(
                             ui,
                             icon::CAMERA,
@@ -1528,9 +1550,6 @@ impl App {
         }
         if refresh_auto {
             self.refresh_data_auto(ctx);
-        }
-        if read_bep {
-            self.sync_from_bepinex(true);
         }
         if read {
             self.last_auto = std::time::Instant::now();
@@ -1925,8 +1944,16 @@ impl App {
                 .training
                 .as_ref()
                 .is_some_and(|t| t.weeks.iter().any(|w| !w.rest && w.kind.is_preseason()));
+            let team_lbl = self
+                .active_team_short_label()
+                .unwrap_or_else(|| t!("Eerste elftal", "First team", "A Takım").to_string());
             ui.horizontal_wrapped(|ui| {
                 ui.label(theme::label_strong(t!("Planinstellingen:", "Plan settings:", "Plan ayarları:")));
+                theme::pill(ui, &team_lbl, theme::ACCENT).on_hover_text(t!(
+                    "Deze instellingen gelden alleen voor dit team.",
+                    "These settings apply to this team only.",
+                    "Bu ayarlar yalnızca bu takım için geçerli."
+                ));
                 ui.label(theme::dim(t!("Tactiekstijl", "Tactic style", "Taktik tarzı")));
                 egui::ComboBox::from_id_salt("cal_tactic_mode")
                     .selected_text(self.settings.planner.tactic_mode.label())
@@ -3648,7 +3675,8 @@ impl eframe::App for App {
                             self.render_setup_flow(ui, ctx);
                         }
                         self.render_update_banner(ui, ctx);
-                        if !matches!(self.page, Page::Settings) {
+                        // Taktik sayfası A takımın taktiğini okur: takım (alt yaş) seçimi orada anlamsız
+                        if !matches!(self.page, Page::Settings | Page::Tactics) {
                             self.render_team_bar(ui, ctx);
                         }
                         match self.page {
@@ -4075,6 +4103,27 @@ fn weekday_combo(ui: &mut Ui, id: &str, day: &mut Weekday) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn planner_settings_are_kept_per_team() {
+        let mut s = Settings::default();
+        s.planner.no_tactical = true; // A takım
+        s.switch_planner(Some(1)); // U19: kaydı yok, A takımın ayarıyla başlar
+        assert!(s.planner.no_tactical);
+        s.planner.no_tactical = false; // U19'da değiştir
+        s.switch_planner(None); // A takıma dön
+        assert!(s.planner.no_tactical, "A takımın ayarı U19'dan etkilenmemeli");
+        s.switch_planner(Some(1));
+        assert!(!s.planner.no_tactical, "U19'un ayarı korunmalı");
+        assert_eq!(s.training_team, Some(1));
+        // kaydedilen dosya düzenlenmiş ayarı seçili takımın kaydında taşır
+        s.planner.no_tactical = true;
+        let mut saved = s.clone();
+        saved.stash_planner();
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert!(back.team_planners["1"].no_tactical);
+        assert!(back.team_planners["first"].no_tactical);
+    }
 
     #[test]
     fn team_profiles_keep_overrides_and_fall_back_to_youth_default() {

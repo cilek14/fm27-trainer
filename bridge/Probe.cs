@@ -24,7 +24,10 @@ internal static class ProbePatches
     internal static readonly string LogPath = Path.Combine(Plugin.OutDir, "bepinex-probe-log.jsonl");
 
     private const int MaxLines = 5000;
+    /// <summary>FM açılışında dosya bundan büyükse <c>.old</c> olarak döndürülür (tek eski kopya).</summary>
+    private const long MaxBytes = 2L * 1024 * 1024;
     private static int _lines;
+    private static bool _rotated;
     private static readonly object FileLock = new();
     // aynı (property, kaynak türü) için tek satır: dosya küçük kalsın
     private static readonly ConcurrentDictionary<string, byte> SeenOpen = new();
@@ -218,6 +221,17 @@ internal static class ProbePatches
         lock (FileLock)
         {
             if (_lines >= MaxLines) return;
+            if (!_rotated)
+            {
+                _rotated = true;
+                try
+                {
+                    var info = new FileInfo(LogPath);
+                    if (info.Exists && info.Length > MaxBytes)
+                        File.Move(LogPath, LogPath + ".old", true);
+                }
+                catch { }
+            }
             _lines++;
             row["utc"] = System.DateTime.UtcNow.ToString("O");
             try { File.AppendAllText(LogPath, JsonSerializer.Serialize(row) + Environment.NewLine); }

@@ -1984,6 +1984,22 @@ pub fn build_unified_player_rows(
         };
     }
 
+    // Genç/rezerv takım seçiliyken yalnızca o takımın oyuncuları: Additional Focus önerileri ve darboğazlar
+    // A takımın taktiğinden ve Taktiksel Verimlilik'ten gelir, kadroya bakmadan satır ekler. Kadro takım
+    // değişince yeniden okunana kadar boştur; o arada A takım oyuncusu göstermektense boş liste.
+    // A takımda da: bağlıyken kadro henüz okunmadıysa (takım değişti) taktik/darboğaz satırlarından
+    // oluşan yarım bir liste yerine boş liste; kadro gelince tam liste
+    if live.is_youth_team_active() || (live.connected && live.squad.is_empty()) {
+        let squad_rids: HashSet<u32> = live
+            .squad
+            .iter()
+            .filter_map(|p| p.get("runtime_id").and_then(|v| v.as_u64()))
+            .map(|r| r as u32)
+            .filter(|&r| r != 0)
+            .collect();
+        rows.retain(|r| squad_rids.contains(&r.runtime_id));
+    }
+
     (rows, week_matches)
 }
 
@@ -2324,27 +2340,18 @@ pub fn render_page(
             "Sakatlık riski, taktik puanı, önerilen yoğunluk ve ek odak tek bir sıralanabilir tabloda."
         ),
         |ui| {
-            if live.connected {
-                if theme::button(
-                    ui,
-                    icon::ARROW_COUNTER_CLOCKWISE,
-                    t!("Ververs selectie", "Refresh squad", "Kadroyu yenile"),
-                    !live.busy(),
-                )
-                .clicked()
-                {
-                    refresh_squad = true;
-                }
-                if theme::button(
-                    ui,
-                    icon::BRAIN,
-                    t!("Uit spelmodule lezen", "Read from game plugin", "Oyun eklentisinden oku"),
-                    true,
-                )
-                .clicked()
-                {
-                    *on_read_bepinex = true;
-                }
+            // tek düğme: kadro (agent) + FM'deki antrenman değerleri (köprü) + köprünün dump'ı birlikte
+            if live.connected
+                && theme::button(ui, icon::ARROW_COUNTER_CLOCKWISE, t!("Vernieuwen", "Refresh", "Yenile"), true)
+                    .on_hover_text(t!(
+                        "Selectie en de huidige trainingswaarden opnieuw uit FM27 lezen.",
+                        "Re-read the squad and the current training values from FM27.",
+                        "Kadroyu ve FM'deki güncel antrenman değerlerini yeniden oku."
+                    ))
+                    .clicked()
+            {
+                refresh_squad = true;
+                *on_read_bepinex = true;
             }
         },
     );
@@ -2352,7 +2359,8 @@ pub fn render_page(
     if refresh_squad {
         state.tactics_requested = false;
         state.selection_seeded = false;
-        live.refresh(ctx, t!("verversen", "refresh", "yenile"), None);
+        state.read_requested_at = None; // FM'deki güncel antrenman değerlerini de yeniden oku
+        live.request_refresh(ctx);
     }
 
     if !state.status.is_empty() {
@@ -3651,6 +3659,50 @@ mod tests {
         assert!(focus_cur_name(&state, 700).is_some(), "Yok, FM: ? değil");
         assert_eq!(focus_cur_name(&state, 701).as_deref(), Some("Third Zone"));
         assert_eq!(focus_cur_name(&state, 703), None);
+    }
+
+    #[test]
+    fn youth_team_rows_exclude_first_team_players() {
+        let mut live = LiveState::default();
+        live.choice = (None, Some(1));
+        live.squad = vec![json!({ "uid": 20, "runtime_id": 700, "name": "U19 Prospect", "age": 18, "condition": 9000, "sharpness": 8000, "injuries": [] })];
+        // A takım taktiğindeki oyuncu ve A takım darboğazı: U19 listesinde görünmemeli
+        live.tactics = Some(tactics::Data {
+            current: 0,
+            tactics: Vec::new(),
+            players: vec![mk_player(10, 12, &[("finishing", 6), ("composure", 6), ("long_shots", 6)])],
+            bench: Vec::new(),
+        });
+        let mut state = IndividualState::default();
+        state.bottlenecks.push(PlayerBottleneck {
+            runtime_id: 510,
+            name: "First Team".into(),
+            overall: 40.0,
+            understanding: Some(40.0),
+            capability: None,
+            role_suitability: None,
+            buy_in: None,
+            weakest_label: "Understanding",
+            weakest_score: 40.0,
+            advice: "Drill",
+        });
+        let (rows, _) = build_unified_player_rows(&live, &state);
+        assert_eq!(rows.iter().map(|r| r.runtime_id).collect::<Vec<_>>(), vec![700]);
+
+        // kadro henüz okunmadıysa (takım yeni değişti) A takım oyuncusu yerine boş liste
+        live.squad.clear();
+        let (rows, _) = build_unified_player_rows(&live, &state);
+        assert!(rows.is_empty());
+
+        // A takıma dönüldü, bağlı ama kadro henüz okunmadı: yarım (yalnızca taktik/darboğaz) liste değil
+        live.choice = (None, None);
+        live.connected = true;
+        let (rows, _) = build_unified_player_rows(&live, &state);
+        assert!(rows.is_empty());
+        // bağlı değilken (çevrimdışı) darboğazlar gösterilmeye devam eder
+        live.connected = false;
+        let (rows, _) = build_unified_player_rows(&live, &state);
+        assert!(rows.iter().any(|r| r.runtime_id == 510));
     }
 
     #[test]

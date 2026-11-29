@@ -90,6 +90,16 @@ pub fn plan_action_for_factor(factor: Factor, days: Option<&[HomeDay; 7]>) -> St
     factor.advice().to_string()
 }
 
+/// Takvim yokken (takım değişti, henüz okunmadı) haftanın dayanağı: FM'nin son okunan oyun tarihi;
+/// FM'ye hiç bağlanılmadıysa bilgisayarın tarihi.
+fn game_or_local_today(live: &LiveState) -> NaiveDate {
+    live.training
+        .as_ref()
+        .and_then(|o| o.today)
+        .or(live.game_today)
+        .unwrap_or_else(|| Local::now().date_naive())
+}
+
 fn build_week_summary(eff: &Effectiveness, has_data: bool, settings: &PlannerSettings, live: &LiveState) -> Option<HomeWeek> {
     if let Some(o) = &live.training {
         let today = o.today;
@@ -149,7 +159,7 @@ fn build_week_summary(eff: &Effectiveness, has_data: bool, settings: &PlannerSet
         return None;
     }
 
-    let monday = planner::monday_of(Local::now().date_naive());
+    let monday = planner::monday_of(game_or_local_today(live));
     let mut matches = [false; 7];
     matches[6] = true;
     let cal_week = CalendarWeek {
@@ -294,17 +304,25 @@ pub fn render(
     let week_start = week
         .as_ref()
         .map(|w| w.start)
-        .unwrap_or_else(|| planner::monday_of(Local::now().date_naive()));
+        .unwrap_or_else(|| planner::monday_of(game_or_local_today(live)));
     let busy = live.busy();
     let can_apply = live.connected && !busy;
 
+    // takvim FM'den okundu mu: değilse tarih aralığı yerine durum (bilgisayarın tarihi FM'nin haftası değil)
+    let week_read = week.as_ref().is_some_and(|w| w.is_live);
+    let week_label = if week_read {
+        format_week_range(week_start)
+    } else if live.connected && busy {
+        t!("wordt uit FM gelezen…", "reading from FM…", "FM'den okunuyor…").to_string()
+    } else {
+        t!("nog niet gelezen", "not read yet", "henüz okunmadı").to_string()
+    };
+    // önizlemenin günlerinde tarih yalnızca FM'nin oyun tarihi biliniyorsa
+    let show_dates = week_read || live.game_today.is_some();
+
     // 1. Başlık satırı
     ui.horizontal(|ui| {
-        ui.label(theme::title(format!(
-            "{} · {}",
-            t!("Deze week", "This week", "Bu hafta"),
-            format_week_range(week_start)
-        )));
+        ui.label(theme::title(format!("{} · {}", t!("Deze week", "This week", "Bu hafta"), week_label)));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if has_data {
                 if theme::primary_button(
@@ -638,7 +656,9 @@ pub fn render(
                 for (d, day) in w.days.iter().enumerate() {
                     let col_ui = &mut cols[d];
                     col_ui.label(theme::col_header(crate::i18n::weekday_short(d)));
-                    col_ui.label(theme::faint(crate::i18n::date_short(day.date)));
+                    if show_dates {
+                        col_ui.label(theme::faint(crate::i18n::date_short(day.date)));
+                    }
                     col_ui.add_space(4.0);
                     for s in &day.slots {
                         let c = if s == "Match" {

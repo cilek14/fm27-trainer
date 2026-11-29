@@ -175,12 +175,9 @@ internal static class TrainingReadPatches
         foreach (var prop in _props)
         {
             var p = prop;
-            Action<Bindings.Key, TypedValue> onValue = (_, value) =>
-            {
-                _values++;
-                if (ProbePatches.Active)
-                    Log("value", new() { ["runtime_id"] = id, ["property"] = p, ["value"] = InteropChannelPatches.DumpTypedValue(value, 0) });
-            };
+            // değerin kendisi bridge'in yakalama koduyla dump'a gider; burada yalnızca sayılır (her okumada
+            // 4 × oyuncu satırı loglamak probe log'unu her 90 sn'de büyütüyordu)
+            Action<Bindings.Key, TypedValue> onValue = (_, _) => _values++;
             Bindings.ValueChangedCallback cb = onValue;
             KeepAlive.Add(onValue);
             KeepAlive.Add(cb);
