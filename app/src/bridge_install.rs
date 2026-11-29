@@ -312,6 +312,17 @@ pub fn scan(saved: Option<&Path>) -> BridgeView {
     BridgeView { installs, selected, inspection, fm_running, last_error: None }
 }
 
+/// Kurulum FM'nin kapanmasını beklerken yeniden kontrol aralığı (saniye).
+pub const RECHECK_SECS: u64 = 5;
+
+/// Bridge durumu şimdi yeniden taransın mı. İlk karede ve FM bağlantısı koptuğunda her zaman; ayrıca kurulum
+/// FM'nin kapanmasını bekliyorsa `RECHECK_SECS`'te bir. Gerekçe (29 Kas 2026 canlı deneme): FM kapanırken
+/// önce save boşalır ve bağlantı kopar, `fm.exe` ise birkaç saniye daha yaşar; tek seferlik kontrol o anı
+/// "FM açık" görüp kurulumu bir daha denemiyordu.
+pub fn bridge_recheck_due(first: bool, fm_closed: bool, waiting_for_fm_exit: bool, secs_since_check: u64) -> bool {
+    first || fm_closed || (waiting_for_fm_exit && secs_since_check >= RECHECK_SECS)
+}
+
 /// Açılışta (ve FM kapanınca) sormadan kurulsun mu: yalnızca kurulu değilken ya da eskiyken, FM kapalıyken
 /// ve "Oyun eklentisini otomatik güncelle" açıkken.
 pub fn should_auto_install(state: &BridgeState, fm_running: bool, auto: bool) -> bool {
@@ -519,6 +530,18 @@ mod tests {
         install(&t.0, NEW, &not_running).unwrap();
         assert_eq!(std::fs::read(&other).unwrap(), b"other");
         assert_eq!(std::fs::read(&cfg).unwrap(), b"cfg");
+    }
+
+    #[test]
+    fn recheck_keeps_polling_while_waiting_for_fm_to_exit() {
+        // ilk açılış ve "bağlantı koptu" anı her zaman kontrol
+        assert!(bridge_recheck_due(true, false, false, 0));
+        assert!(bridge_recheck_due(false, true, false, 0));
+        // FM kapanırken bağlantı kopar ama fm.exe birkaç saniye daha yaşar: kurulum bekliyorsa yeniden dene
+        assert!(bridge_recheck_due(false, false, true, RECHECK_SECS));
+        assert!(!bridge_recheck_due(false, false, true, RECHECK_SECS - 1), "çok sık değil");
+        // bekleyen bir şey yoksa tekrar tekrar taramaz
+        assert!(!bridge_recheck_due(false, false, false, 3600));
     }
 
     #[test]

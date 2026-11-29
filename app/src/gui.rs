@@ -489,6 +489,8 @@ struct App {
     bridge: Option<crate::bridge_install::BridgeView>,
     /// FM bağlantısının önceki karedeki durumu: kapanınca (true → false) bridge bir kez daha denenir
     bridge_prev_connected: bool,
+    /// son bridge taraması (FM'nin kapanması beklenirken yeniden denemek için)
+    bridge_checked_at: std::time::Instant,
     analysis_rx: Option<mpsc::Receiver<AnalysisResult>>,
     /// de lopende uitlezing is door automatisch uitlezen gestart (stil, haalt FM niet naar voren)
     auto_pending: bool,
@@ -585,6 +587,7 @@ impl App {
             status_error: false,
             bridge: None,
             bridge_prev_connected: false,
+            bridge_checked_at: std::time::Instant::now(),
             analysis_rx: None,
             auto_pending: false,
             auto_fallback_file: false,
@@ -703,7 +706,12 @@ impl App {
         let fm_closed = self.bridge_prev_connected && !connected;
         self.bridge_prev_connected = connected;
         let first = self.bridge.is_none();
-        if first || fm_closed {
+        let waiting = self.settings.auto_update_bridge
+            && self.bridge.as_ref().is_some_and(|v| {
+                v.fm_running && matches!(v.inspection.state, crate::bridge_install::BridgeState::NotInstalled | crate::bridge_install::BridgeState::Outdated { .. })
+            });
+        if crate::bridge_install::bridge_recheck_due(first, fm_closed, waiting, self.bridge_checked_at.elapsed().as_secs()) {
+            self.bridge_checked_at = std::time::Instant::now();
             self.refresh_bridge();
             self.apply_bridge_auto();
         }
