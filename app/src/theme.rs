@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 pub use egui_phosphor::regular as icon;
 
-// ---- kleuren (Pitch Obsidian & Emerald Telemetry) ----------------------------
+// ---- kleuren -------------------------------------------------------------------
 pub const BG: Color32 = Color32::from_rgb(11, 17, 20);
 pub const SIDEBAR: Color32 = Color32::from_rgb(15, 23, 28);
 pub const SURFACE: Color32 = Color32::from_rgb(18, 28, 34);
@@ -295,7 +295,7 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
-/// Üst kenar vurgulu özel telemetri kartı.
+/// Üst kenarı vurgulu kart.
 pub fn card_accent<R>(ui: &mut Ui, accent: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
     let resp = Frame::new()
         .fill(SURFACE)

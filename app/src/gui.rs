@@ -117,9 +117,6 @@ struct Settings {
     /// Aanpassen in FM toestaan op een build die nog niet live getest is.
     #[serde(default)]
     allow_untested: bool,
-    /// Tactisch begrip op 100 % houden zolang de app open is (FM laat het wekelijks zakken).
-    #[serde(default)]
-    keep_understanding: bool,
     /// De Breakdown elke zoveel seconden zelf opnieuw uitlezen zolang hij in FM open staat
     /// (idee en eerste versie: arhxmmmmm, fork forked-fm27-trainer).
     #[serde(default)]
@@ -127,9 +124,6 @@ struct Settings {
     /// Taktik Anlayış (8 alan) + Buy-In verilerini doğrudan FM belleğinden otomatik güncelle.
     #[serde(default)]
     auto_memory_sync: bool,
-    /// Hilesiz mod: editör/hile ekranlarını (Kulüp, Kadro, Transfer) gizler ve arka planda %100 kilidini kapatır.
-    #[serde(default = "yes")]
-    no_cheat_mode: bool,
     /// Kondisyon değiştikçe önerilen sakatlık önleyici bireysel yoğunluğu otomatik uygula.
     #[serde(default)]
     auto_individual_intensity: bool,
@@ -164,7 +158,7 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { lang: i18n::detect(), rate: 1.17, capture_delay: true, auto_training: true, allow_untested: false, keep_understanding: false, auto_read: false, auto_memory_sync: false, no_cheat_mode: true, auto_individual_intensity: false, intensity_profile: individual::IntensityProfile::default(), auto_read_secs: 10, manager_club: None, training_team: None, auto_update: true, role_training_mode: true, ui_scale: UiScale::Auto, youth_dev_mode: true, preseason_intensity_chosen: false, planner: PlannerSettings::default() }
+        Settings { lang: i18n::detect(), rate: 1.17, capture_delay: true, auto_training: true, allow_untested: false, auto_read: false, auto_memory_sync: false, auto_individual_intensity: false, intensity_profile: individual::IntensityProfile::default(), auto_read_secs: 10, manager_club: None, training_team: None, auto_update: true, role_training_mode: true, ui_scale: UiScale::Auto, youth_dev_mode: true, preseason_intensity_chosen: false, planner: PlannerSettings::default() }
     }
 }
 
@@ -511,7 +505,6 @@ impl App {
             tactics_asked: false,
             live: {
                 let mut l = LiveState::default();
-                l.sell.buy = std::env::var("FM27_PAGE").as_deref() == Ok("buy");
                 l.youth_dev_mode = settings.youth_dev_mode;
                 l.choice = (settings.manager_club, active_team);
                 if std::env::var_os("FM27_SNAPSHOT").is_some() && std::env::var_os("FM27_DEMO_TEAMS").is_some() {
@@ -1919,7 +1912,7 @@ impl App {
         }
     }
 
-    /// Tüm sekmelerde çalışan takım seçici şerit: As Takım ücretsiz, U18/U19/U21/B takımları Pro.
+    /// Tüm sekmelerde çalışan takım seçici şerit (As Takım, U18/U19/U21/B).
     fn render_team_bar(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let demo = std::env::var_os("FM27_TEAMS_JSON");
         if let (Some(p), None) = (&demo, &self.live.teams) {
@@ -3392,7 +3385,6 @@ impl eframe::App for App {
         }
         self.live.allow_untested = self.settings.allow_untested;
         self.live.choice = (self.settings.manager_club, self.active_team_slot());
-        self.live.keep_understanding = false;
         self.live.tick(ctx, &self.eff, &self.settings.planner, self.settings.auto_training);
         if !self.settings.preseason_intensity_chosen
             && !self.camp_prompted_this_session
