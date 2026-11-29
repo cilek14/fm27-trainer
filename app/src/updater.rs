@@ -638,9 +638,9 @@ pub(crate) fn old_exe_path(exe: &Path) -> PathBuf {
 }
 
 #[cfg(windows)]
-fn find_extracted_files(dir: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+/// Güncelleme arşivindeki exe. Bridge DLL'i burada aranmaz: exe'ye gömülü olanı `bridge_install` kurar.
+fn find_extracted_files(dir: &Path) -> Option<PathBuf> {
     let mut best_exe: Option<(u8, PathBuf)> = None;
-    let mut best_dll: Option<PathBuf> = None;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(cur) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&cur) else { continue };
@@ -652,9 +652,7 @@ fn find_extracted_files(dir: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
             }
             let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
             let lower = name.to_ascii_lowercase();
-            if lower == "fm27trainer.bridge.dll" {
-                best_dll = Some(p);
-            } else if lower.ends_with(".exe") && !lower.contains("unins") {
+            if lower.ends_with(".exe") && !lower.contains("unins") {
                 let score = if lower.contains("assistant") || lower.contains("trainer") { 2 } else { 1 };
                 if best_exe.as_ref().is_none_or(|(bs, _)| score > *bs) {
                     best_exe = Some((score, p));
@@ -662,7 +660,7 @@ fn find_extracted_files(dir: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
             }
         }
     }
-    (best_exe.map(|(_, p)| p), best_dll)
+    best_exe.map(|(_, p)| p)
 }
 
 #[cfg(windows)]
@@ -827,20 +825,18 @@ fn install_windows(dl_path: &Path, updates_dir: &Path) -> Result<InstallOutcome,
         .to_ascii_lowercase();
     let is_zip = lower.ends_with(".zip");
 
-    let (src_exe, src_dll) = if is_zip {
+    let src_exe = if is_zip {
         extract_zip_windows(dl_path, &staging, updates_dir)?;
-        let (exe_opt, dll_opt) = find_extracted_files(&staging);
-        let exe = exe_opt.ok_or_else(|| {
+        find_extracted_files(&staging).ok_or_else(|| {
             t!(
                 "Geen .exe gevonden in het update-archief.",
                 "No .exe found inside the update archive.",
                 "Güncelleme arşivinde .exe bulunamadı."
             )
             .to_string()
-        })?;
-        (exe, dll_opt)
+        })?
     } else {
-        (dl_path.to_path_buf(), None)
+        dl_path.to_path_buf()
     };
 
     append_update_log(
@@ -850,14 +846,7 @@ fn install_windows(dl_path: &Path, updates_dir: &Path) -> Result<InstallOutcome,
 
     match replace_running_exe_windows(&current_exe, &src_exe, 200_000) {
         Ok(old_exe) => {
-            if let Some(ref dll) = src_dll
-                && dll.exists()
-            {
-                let bridge_dir = parent.join("BepInEx").join("plugins").join("FM27Trainer.Bridge");
-                if bridge_dir.exists() {
-                    let _ = std::fs::copy(dll, bridge_dir.join("FM27Trainer.Bridge.dll"));
-                }
-            }
+            // bridge DLL'ini yeni exe ilk açılışta kendisi günceller (bridge_install, gömülü DLL)
             if is_zip {
                 let _ = std::fs::remove_dir_all(&staging);
             }
@@ -1162,14 +1151,11 @@ mod tests {
 
         let staging = sub.join("staging [out]");
         extract_zip_windows(&zip_path, &staging, &sub).unwrap();
-        let (exe, dll) = find_extracted_files(&staging);
+        // arşivde bir bridge DLL'i olsa da güncelleyici yalnızca exe'yi alır; bridge'i bridge_install kurar
+        let exe = find_extracted_files(&staging);
         assert_eq!(
             exe.as_deref().and_then(|p| p.file_name()).and_then(|n| n.to_str()),
             Some("FM27 Training Assistant.exe")
-        );
-        assert_eq!(
-            dll.as_deref().and_then(|p| p.file_name()).and_then(|n| n.to_str()),
-            Some("FM27Trainer.Bridge.dll")
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

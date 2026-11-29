@@ -20,6 +20,7 @@ pub fn embedded_sha() -> &'static str {
 /// Bridge kaynağının özeti (`bridge/dist/SOURCE.sha256`, tools/build-bridge.ps1 ile aynı kural): dosyalar
 /// ada göre sıralı; her biri için `ad\n` + içerik (CRLF → LF) + `\n`; SHA-256, küçük harfli hex.
 /// Satır sonları normalize edilir: git Windows'ta CRLF, başka yerde LF checkout edebilir.
+#[cfg(test)]
 pub fn bridge_source_hash(files: &[(String, Vec<u8>)]) -> String {
     let mut sorted: Vec<&(String, Vec<u8>)> = files.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
@@ -282,6 +283,41 @@ pub fn install(dir: &Path, dll: &[u8], fm_running: &dyn Fn(&Path) -> bool) -> Re
     }
 }
 
+/// Arayüzün gösterdiği durum: bulunan kurulumlar, seçili olanın incelemesi, FM açık mı, son hata.
+#[derive(Clone, Debug)]
+pub struct BridgeView {
+    pub installs: Vec<FmInstall>,
+    pub selected: usize,
+    pub inspection: Inspection,
+    pub fm_running: bool,
+    pub last_error: Option<String>,
+}
+
+impl BridgeView {
+    pub fn selected_dir(&self) -> Option<&Path> {
+        self.installs.get(self.selected).map(|i| i.dir.as_path())
+    }
+}
+
+/// Kurulumları bul ve seçileni incele (`saved` varsa o seçilir).
+#[cfg(windows)]
+pub fn scan(saved: Option<&Path>) -> BridgeView {
+    let installs = find_fm_installs(saved);
+    let key = |p: &Path| p.to_string_lossy().trim_end_matches('\\').to_lowercase();
+    let selected = saved.and_then(|s| installs.iter().position(|i| key(&i.dir) == key(s))).unwrap_or(0);
+    let (inspection, fm_running) = match installs.get(selected) {
+        Some(i) => (inspect(&i.dir, embedded_sha()), fm_running_from(&i.dir)),
+        None => (Inspection { state: BridgeState::NotInstalled, strays: Vec::new() }, false),
+    };
+    BridgeView { installs, selected, inspection, fm_running, last_error: None }
+}
+
+/// Açılışta (ve FM kapanınca) sormadan kurulsun mu: yalnızca kurulu değilken ya da eskiyken, FM kapalıyken
+/// ve "Oyun eklentisini otomatik güncelle" açıkken.
+pub fn should_auto_install(state: &BridgeState, fm_running: bool, auto: bool) -> bool {
+    auto && !fm_running && matches!(state, BridgeState::NotInstalled | BridgeState::Outdated { .. })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,6 +519,17 @@ mod tests {
         install(&t.0, NEW, &not_running).unwrap();
         assert_eq!(std::fs::read(&other).unwrap(), b"other");
         assert_eq!(std::fs::read(&cfg).unwrap(), b"cfg");
+    }
+
+    #[test]
+    fn auto_install_respects_setting_and_fm_running() {
+        let out = BridgeState::Outdated { installed_sha: "x".into() };
+        assert!(should_auto_install(&BridgeState::NotInstalled, false, true));
+        assert!(should_auto_install(&out, false, true));
+        assert!(!should_auto_install(&out, true, true), "FM açıkken yazılmaz");
+        assert!(!should_auto_install(&out, false, false), "otomatik güncelleme kapalı");
+        assert!(!should_auto_install(&BridgeState::UpToDate, false, true));
+        assert!(!should_auto_install(&BridgeState::NoBepInEx, false, true));
     }
 
     #[test]

@@ -163,6 +163,12 @@ struct Settings {
     /// önceki takımın ayarlarıyla başlar.
     #[serde(default)]
     team_planners: std::collections::HashMap<String, PlannerSettings>,
+    /// Kullanıcının seçtiği FM27 klasörü (bulunamadığında ya da birden fazla kurulum varken).
+    #[serde(default)]
+    fm_dir: Option<PathBuf>,
+    /// Oyun eklentisini (bridge DLL) açılışta ve FM kapanınca kendiliğinden güncelle.
+    #[serde(default = "yes")]
+    auto_update_bridge: bool,
 }
 
 impl Default for Settings {
@@ -190,6 +196,8 @@ impl Default for Settings {
             preseason_intensity_chosen: false,
             planner: PlannerSettings::default(),
             team_planners: std::collections::HashMap::new(),
+            fm_dir: None,
+            auto_update_bridge: true,
         }
     }
 }
@@ -477,6 +485,10 @@ struct App {
     eff: Effectiveness,
     status: String,
     status_error: bool,
+    /// oyun eklentisi (bridge DLL) durumu; None = henüz bakılmadı
+    bridge: Option<crate::bridge_install::BridgeView>,
+    /// FM bağlantısının önceki karedeki durumu: kapanınca (true → false) bridge bir kez daha denenir
+    bridge_prev_connected: bool,
     analysis_rx: Option<mpsc::Receiver<AnalysisResult>>,
     /// de lopende uitlezing is door automatisch uitlezen gestart (stil, haalt FM niet naar voren)
     auto_pending: bool,
@@ -571,6 +583,8 @@ impl App {
             show_adv_thresholds: false,
             status: String::new(),
             status_error: false,
+            bridge: None,
+            bridge_prev_connected: false,
             analysis_rx: None,
             auto_pending: false,
             auto_fallback_file: false,
@@ -678,6 +692,67 @@ impl App {
         let _ = std::fs::create_dir_all(crate::data_dir());
         if let Ok(s) = serde_json::to_string_pretty(&self.calendar) {
             let _ = std::fs::write(calendar_file_for(self.active_team_slot()), s);
+        }
+    }
+
+    /// Oyun eklentisi: ilk karede ve FM kapanınca (bağlantı koptuğunda) durumu tazele ve gerekirse kur.
+    /// `FM27_SNAPSHOT` açıkken hiçbir şey yazılmaz.
+    fn bridge_tick(&mut self) {
+        let connected = self.live.connected;
+        let fm_closed = self.bridge_prev_connected && !connected;
+        self.bridge_prev_connected = connected;
+        if self.bridge.is_none() || fm_closed {
+            self.refresh_bridge();
+            self.apply_bridge_auto();
+        }
+    }
+
+    fn refresh_bridge(&mut self) {
+        #[cfg(windows)]
+        {
+            self.bridge = Some(crate::bridge_install::scan(self.settings.fm_dir.as_deref()));
+        }
+        #[cfg(not(windows))]
+        {
+            self.bridge = Some(crate::bridge_install::BridgeView {
+                installs: Vec::new(),
+                selected: 0,
+                inspection: crate::bridge_install::Inspection { state: crate::bridge_install::BridgeState::NotInstalled, strays: Vec::new() },
+                fm_running: false,
+                last_error: None,
+            });
+        }
+    }
+
+    /// Kurulu değil ya da eskiyse ve izin verildiyse sormadan kurar (Windows).
+    fn apply_bridge_auto(&mut self) {
+        if std::env::var_os("FM27_SNAPSHOT").is_some() {
+            return;
+        }
+        let Some(v) = &self.bridge else { return };
+        if v.selected_dir().is_none() || !crate::bridge_install::should_auto_install(&v.inspection.state, v.fm_running, self.settings.auto_update_bridge) {
+            return;
+        }
+        self.install_bridge_now();
+    }
+
+    /// Seçili FM klasörüne gömülü bridge'i kurar ve durumu tazeler.
+    fn install_bridge_now(&mut self) {
+        #[cfg(windows)]
+        {
+            let Some(dir) = self.bridge.as_ref().and_then(|v| v.selected_dir().map(std::path::Path::to_path_buf)) else { return };
+            let r = crate::bridge_install::install(&dir, crate::bridge_install::EMBEDDED_DLL, &crate::bridge_install::fm_running_from);
+            self.refresh_bridge();
+            match r {
+                Ok(()) => self.set_status(t!("Spelplugin bijgewerkt.", "Game plugin updated.", "Oyun eklentisi güncellendi."), false),
+                Err(e) => {
+                    let msg = e.to_string();
+                    if let Some(v) = &mut self.bridge {
+                        v.last_error = Some(msg.clone());
+                    }
+                    self.set_status(msg, !matches!(e, crate::bridge_install::InstallError::FmRunning));
+                }
+            }
         }
     }
 
@@ -3626,6 +3701,7 @@ impl eframe::App for App {
             self.auto_pending = true;
             self.start_analysis(ctx, None);
         }
+        self.bridge_tick();
         self.live.allow_untested = self.settings.allow_untested;
         self.live.choice = (self.settings.manager_club, self.active_team_slot());
         self.individual.first_team_profile = self.settings.intensity_profile;
@@ -4110,6 +4186,19 @@ fn weekday_combo(ui: &mut Ui, id: &str, day: &mut Weekday) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_bridge_fields_default() {
+        let s = Settings::default();
+        assert!(s.auto_update_bridge, "oyun eklentisi varsayılan olarak otomatik güncellenir");
+        assert_eq!(s.fm_dir, None);
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("auto_update_bridge");
+        old.as_object_mut().unwrap().remove("fm_dir");
+        let s: Settings = serde_json::from_value(old).unwrap();
+        assert!(s.auto_update_bridge);
+        assert_eq!(s.fm_dir, None);
+    }
 
     #[test]
     fn auto_training_is_off_for_new_installs_but_kept_for_old_settings() {
