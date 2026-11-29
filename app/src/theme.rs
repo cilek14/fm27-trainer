@@ -865,7 +865,6 @@ pub fn status_pill(ui: &mut Ui, dot_color: Color32, text: &str, suffix: Option<&
 }
 
 /// Ayarlar sayfası ortak satırı: solda etiket + tek satırlık yardım metni, sağda kontrol ve altta ayırıcı çizgi.
-#[allow(dead_code)]
 pub fn setting_row(ui: &mut Ui, label: &str, help: Option<&str>, control: impl FnOnce(&mut Ui)) {
     setting_row_tip(ui, label, help, None, true, control);
 }

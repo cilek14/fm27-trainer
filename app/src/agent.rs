@@ -6,13 +6,14 @@ use anyhow::Result;
 use anyhow::bail;
 #[cfg(target_os = "macos")]
 use anyhow::{Context, anyhow};
-use serde_json::{Value, json};
+use serde_json::Value;
 #[cfg(target_os = "macos")]
 use std::io::{BufRead, BufReader, Write};
 #[cfg(target_os = "macos")]
 use std::os::unix::net::UnixStream;
 #[cfg(target_os = "macos")]
 use std::os::unix::process::CommandExt;
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 #[cfg(target_os = "macos")]
@@ -73,11 +74,6 @@ pub fn request(req: Value) -> Result<Value> {
     } else {
         bail!("{}", v.get("error").and_then(|e| e.as_str()).unwrap_or("?"))
     }
-}
-
-#[allow(dead_code)]
-pub fn ping() -> bool {
-    request(json!({"cmd": "ping"})).is_ok()
 }
 
 #[cfg(not(windows))]
@@ -196,22 +192,4 @@ pub fn start_fm() -> Result<String> {
         "FM27 is starting with the module. Load your save; the app connects automatically."
     )
     .into())
-}
-
-/// Kopie van de nieuwste save(s) naar ~/Documents/FM27 Trainer/backups.
-pub fn backup_saves() -> Result<PathBuf> {
-    let games = crate::fm_user_dir().join("games");
-    let mut saves: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&games)?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "fm"))
-        .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
-        .collect();
-    saves.sort_by(|a, b| b.0.cmp(&a.0));
-    let dir = crate::export::output_dir().join("backups").join(chrono::Local::now().format("%Y-%m-%d %H.%M").to_string());
-    std::fs::create_dir_all(&dir)?;
-    for (_, p) in saves.iter().take(2) {
-        std::fs::copy(p, dir.join(p.file_name().unwrap_or_default()))?;
-    }
-    Ok(dir)
 }

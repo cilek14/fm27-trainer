@@ -90,6 +90,15 @@ pub fn plan_action_for_factor(factor: Factor, days: Option<&[HomeDay; 7]>) -> St
     factor.advice().to_string()
 }
 
+/// FM'nin seans kodunun (kanonik) adı; uygulamanın tanımadığı bir kod "Dinlenme" değil, koduyla gösterilir
+/// (FM'nin kendi takviminde 209 görüldü, 29 Kas 2026: tablodaki 204–219 boşluğunda).
+fn slot_name(code: u16) -> String {
+    match model::session_by_code(code) {
+        Some(n) => n.to_string(),
+        None => t!(format!("Sessie {code}"), format!("Session {code}"), format!("Seans {code}")),
+    }
+}
+
 /// Takvim yokken (takım değişti, henüz okunmadı) haftanın dayanağı: FM'nin son okunan oyun tarihi;
 /// FM'ye hiç bağlanılmadıysa bilgisayarın tarihi.
 fn game_or_local_today(live: &LiveState) -> NaiveDate {
@@ -120,11 +129,7 @@ fn build_week_summary(eff: &Effectiveness, has_data: bool, settings: &PlannerSet
                 let date = w.start + Duration::days(d as i64);
                 let codes = w.planned.get(d).copied().unwrap_or([300, 300, 300]);
                 let cur = w.current.get(d).copied().unwrap_or(codes);
-                let slots = [
-                    model::session_by_code(codes[0]).unwrap_or("Rest").to_string(),
-                    model::session_by_code(codes[1]).unwrap_or("Rest").to_string(),
-                    model::session_by_code(codes[2]).unwrap_or("Rest").to_string(),
-                ];
+                let slots = [slot_name(codes[0]), slot_name(codes[1]), slot_name(codes[2])];
                 let past = today.is_some_and(|t| date <= t);
                 let changed = cur != codes && w.editable[d] && !past;
                 vec_days.push(HomeDay { date, slots, changed, past });
@@ -773,6 +778,15 @@ pub fn render(
 mod tests {
     use super::*;
     use crate::i18n::{self, Lang};
+
+    #[test]
+    fn unknown_session_codes_are_not_shown_as_rest() {
+        // FM'de doğrulandı (29 Kas 2026): 17 Ağu 2027'nin 3. seansı 236 = "Geçiş Oyunu – Pres"
+        assert_eq!(slot_name(236), "Transition - Press");
+        // FM'nin kendi takviminde görülen, tabloda olmayan kod: koduyla, "Rest" değil
+        let s = slot_name(209);
+        assert!(s.contains("209") && s != "Rest", "{s}");
+    }
 
     #[test]
     fn formats_week_range_same_and_cross_month() {

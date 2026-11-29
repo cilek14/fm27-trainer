@@ -926,6 +926,12 @@ fn unknown_build_discovers(abi: Abi, l: &'static Layout, base: u64, id: &str, st
     let err = game::writes_allowed().unwrap_err();
     assert!(err.contains("getest") || err.contains("tested"), "onbekende build is alleen lezen: {err}");
     assert_eq!(call(json!({"cmd": "ping"})).unwrap()["statics"], "discovered");
+    // takvim birkaç geçerli hafta içerse de izin verilmeden set_week reddedilir ve hiçbir şey yazılmaz
+    let before = call(json!({"cmd": "training_weeks"})).unwrap();
+    let week = &before["weeks"][0];
+    let err = call(json!({"cmd": "set_week", "start": week["start"], "days": vec![[4u16, 5, 1]; 7]})).unwrap_err();
+    assert!(err.contains("getest") || err.contains("tested"), "izin olmadan yazma yok: {err}");
+    assert_eq!(call(json!({"cmd": "training_weeks"})).unwrap()["weeks"], before["weeks"], "takvim değişmemeli");
     call(json!({"cmd": "allow_untested", "on": true})).unwrap();
     assert!(mem::sys::write_raw(base + date_rva, &date_bytes(2027, 76)));
     run_market(&m);

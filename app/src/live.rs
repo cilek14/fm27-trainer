@@ -81,8 +81,6 @@ pub struct LiveState {
     pub club: Option<Value>,
     pub squad: Vec<Value>,
     pub club_squads: Vec<Value>,
-    /// Incremented whenever fresh understanding/squad data arrives from FM memory.
-    pub memory_rev: u64,
     pub training: Option<Outcome>,
     pub status: String,
     pub status_error: bool,
@@ -129,7 +127,6 @@ impl Default for LiveState {
             club: None,
             squad: Vec::new(),
             club_squads: Vec::new(),
-            memory_rev: 0,
             training: None,
             status: String::new(),
             status_error: false,
@@ -248,6 +245,16 @@ impl LiveState {
         // loopt er nog een opdracht voor het vorige team, dan volgt de verversing daarna vanzelf
         if !self.busy() {
             self.refresh(ctx, "", None);
+        }
+    }
+
+    /// Bir takımın (kulübün takım listesindeki yer; None = kendi takım) son okunan takvimi: seçili takım
+    /// için güncel takvim, diğerleri için önbellekteki. Bilinmiyorsa None.
+    pub fn training_for(&self, slot: Option<usize>) -> Option<&Outcome> {
+        if slot == self.choice.1 {
+            self.training.as_ref()
+        } else {
+            self.team_cache.get(&(self.choice.0, slot)).and_then(|c| c.training.as_ref())
         }
     }
 
@@ -564,6 +571,16 @@ impl LiveState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn training_for_never_lends_the_selected_teams_calendar_to_another_team() {
+        let mut live = LiveState::default();
+        live.training = Some(Outcome::default()); // A takım seçili, takvimi var
+        assert!(live.training_for(None).is_some());
+        assert!(live.training_for(Some(1)).is_none(), "U19'un takvimi yokken A takımınki kullanılmamalı");
+        live.team_cache.entry((None, Some(1))).or_default().training = Some(Outcome::default());
+        assert!(live.training_for(Some(1)).is_some(), "önbellekteki U19 takvimi kullanılır");
+    }
 
     #[test]
     fn auto_events_record_formats_and_caps_at_20() {

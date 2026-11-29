@@ -56,7 +56,7 @@ Okumalar kulübünüze göre kaydedilir; böylece zaman içindeki `▲/▼` değ
 ### 2. Planla
 
 59 resmi FM27 antrenman seansını kullanarak taktik tarzınızı (`Otomatik (dengeli)`, `Gegenpress`, `Topa sahip olma`, `Kanat & hızlı hücum`, `Alçak blok & kontra`), özel kamp modunu (`Standart (otomatik)`, `Sezon öncesi kondisyon`, `Oyuncu gelişimi`, `Derbi / final hazırlığı`) ve kamp yoğunluğunu (`Ağır`, `Dengeli`, `Taktik`) seçin.
-Haftada 2+ maç olan yoğun dönemlerde veya kondisyon düştüğünde ekstra dinlenme eklenir; As Takım yanında U18/U19/U21/U23/B kadroları için de **Akademi Gelişim Modu** ile ayrı plan hazırlanır.
+Haftada 2+ maç olan yoğun dönemlerde veya kondisyon düştüğünde ekstra dinlenme eklenir; A Takım yanında U18/U19/U21/U23/B kadroları için de **Akademi Gelişim Modu** ile ayrı plan hazırlanır.
 
 <p align="center">
   <img src="docs/images/calendar-tr.png" alt="Takvim — FM27 ile senkronize hafta ve sezon antrenman planı" width="90%">

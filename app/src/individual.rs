@@ -73,6 +73,7 @@ pub enum IntensityProfile {
 }
 
 impl IntensityProfile {
+    #[cfg(test)]
     pub const ALL: [Self; 3] = [Self::Protective, Self::Balanced, Self::Development];
 
     pub fn label(self) -> &'static str {
@@ -171,13 +172,6 @@ impl AdditionalFocus {
             Self::GkHandling => &["handling", "aerial_reach", "command_of_area"],
             Self::GkDistribution => &["kicking", "passing", "throwing"],
         }
-    }
-
-    pub fn is_physical(self) -> bool {
-        matches!(
-            self,
-            Self::Quickness | Self::Endurance | Self::Strength | Self::AgilityAndBalance
-        )
     }
 
     /// FM27'nin canlı `focus_options` sözlüğünden eşleşen `(option_id, name)` çiftini bulur.
@@ -420,6 +414,8 @@ pub struct ParsedBepInEx {
     pub focus_options: HashMap<i32, String>,
     pub pos_role_options: Vec<PosRoleOption>,
     pub oop_role_options: HashMap<i64, String>,
+    /// FM'de bireysel antrenmanı şu an değiştirilemeyen oyuncular ve nedeni (köprünün `training_blocked`'ı)
+    pub training_blocked: HashMap<u32, String>,
     pub session_ready: bool,
 }
 
@@ -515,6 +511,8 @@ pub struct IndividualState {
     pub pos_role_options: Vec<PosRoleOption>,
     pub oop_role_options: HashMap<i64, String>,
     pub applied_focuses: HashMap<u32, AdditionalFocus>,
+    /// FM'de antrenmanı şu an değiştirilemeyen oyuncular (uygun değil, düzenlenemez, dinlenme/izin)
+    pub training_blocked: HashMap<u32, String>,
     pub role_training_mode: bool,
     pub role_scope: RoleScope,
     pub role_apply_ip: bool,
@@ -554,6 +552,7 @@ impl Default for IndividualState {
             pos_role_options: Vec::new(),
             oop_role_options: HashMap::new(),
             applied_focuses: HashMap::new(),
+            training_blocked: HashMap::new(),
             role_training_mode: true,
             role_scope: RoleScope::default(),
             role_apply_ip: true,
@@ -635,6 +634,8 @@ fn read_cmd_payload(ids: &[u32]) -> Value {
         "properties": ["TrainingIntensityOrRest", "TrainingPosition", "AdditionalFocus", "OOPTraining"],
         // 0 = kökteki Human (menajer): FM Additional Focus ve OOP rolü için bu bağlamı ister
         "judge_runtime_id": 0,
+        // takımın Taktiksel Verimlilik'i de: FM'de o ekranı açmaya gerek kalmasın
+        "tactical_effectiveness": true,
     })
 }
 
@@ -789,6 +790,15 @@ pub fn parse_bepinex_individual(root: &Value, squad_names: &HashMap<u32, String>
         }
     }
 
+    let mut training_blocked: HashMap<u32, String> = HashMap::new();
+    if let Some(tb) = root.get("training_blocked").and_then(|v| v.as_object()) {
+        for (k, v) in tb {
+            if let (Ok(rid), Some(r)) = (k.parse::<u32>(), v.as_str()) {
+                training_blocked.insert(rid, r.to_string());
+            }
+        }
+    }
+
     let mut current_oop_roles = HashMap::new();
     if let Some(co) = root.get("current_oop_roles").and_then(|v| v.as_object()) {
         for (k, v) in co {
@@ -847,6 +857,7 @@ pub fn parse_bepinex_individual(root: &Value, squad_names: &HashMap<u32, String>
             current_focuses,
             current_pos_roles,
             current_oop_roles,
+            training_blocked: training_blocked.clone(),
             focus_options,
             pos_role_options,
             oop_role_options,
@@ -860,6 +871,7 @@ pub fn parse_bepinex_individual(root: &Value, squad_names: &HashMap<u32, String>
             current_focuses,
             current_pos_roles,
             current_oop_roles,
+            training_blocked: training_blocked.clone(),
             focus_options,
             pos_role_options,
             oop_role_options,
@@ -874,6 +886,7 @@ pub fn parse_bepinex_individual(root: &Value, squad_names: &HashMap<u32, String>
             current_focuses,
             current_pos_roles,
             current_oop_roles,
+            training_blocked: training_blocked.clone(),
             focus_options,
             pos_role_options,
             oop_role_options,
@@ -1006,6 +1019,7 @@ pub fn parse_bepinex_individual(root: &Value, squad_names: &HashMap<u32, String>
         current_focuses,
         current_pos_roles,
         current_oop_roles,
+        training_blocked: training_blocked.clone(),
         focus_options,
         pos_role_options,
         oop_role_options,
@@ -1021,6 +1035,7 @@ pub struct IntensityContext {
 }
 
 /// Sakatlık önleyici akıllı bireysel yoğunluk algoritması (%100 meşru FM yoğunluk seviyeleri + profil + bağlam desteği).
+#[cfg(test)]
 pub fn recommend_intensity(
     age: Option<u8>,
     condition_pct: f32,
@@ -1368,18 +1383,23 @@ pub fn build_squad_recommendations(
     current_map: &HashMap<u32, IntensityLevel>,
     profile: IntensityProfile,
 ) -> (Vec<IntensityRecommendation>, usize) {
-    build_squad_recommendations_for_players(&live.squad, live, live.is_youth_team_active(), current_map, profile)
+    build_squad_recommendations_for_players(&live.squad, live, live.training.as_ref(), live.is_youth_team_active(), current_map, profile)
 }
 
+/// `training`: bu oyuncuların **kendi takımının** takvimi (maç haftası, maç sonrası günü). Başka bir
+/// takımın takvimiyle hesaplamak (ör. U19'u A takımın maç haftasıyla) öneriyi seçili takıma göre
+/// değiştiriyor ve takım değiştikçe otomatik uygulamayı aynı oyunculara gidip gelen değerler
+/// göndermeye itiyordu. Takvimi bilinmiyorsa (None) maç bilgisi olmadan, tarafsız hesaplanır.
 pub fn build_squad_recommendations_for_players(
     players: &[Value],
     live: &LiveState,
+    training: Option<&crate::live_training::Outcome>,
     is_youth_team: bool,
     current_map: &HashMap<u32, IntensityLevel>,
     profile: IntensityProfile,
 ) -> (Vec<IntensityRecommendation>, usize) {
-    let today = live.training.as_ref().and_then(|o| o.today);
-    let active_w = live.training.as_ref().and_then(|o| {
+    let today = training.and_then(|o| o.today);
+    let active_w = training.and_then(|o| {
         o.weeks
             .iter()
             .find(|w| today.is_none_or(|t| w.start + chrono::Duration::days(6) >= t))
@@ -1396,7 +1416,7 @@ pub fn build_squad_recommendations_for_players(
                 >= 2
     });
     let post_match_day = today.is_some_and(|t| {
-        live.training.as_ref().is_some_and(|o| {
+        training.is_some_and(|o| {
             o.weeks.iter().any(|w| {
                 (0..7).any(|d| {
                     let dt = w.start + chrono::Duration::days(d as i64);
@@ -2162,15 +2182,17 @@ impl IndividualState {
                     self.profile_for_slot(slot)
                 };
                 if let Some(players) = team.get("players").and_then(|v| v.as_array()) {
+                    // her takım kendi takvimiyle (seçili takımınkiyle değil)
                     let (rows, _) = build_squad_recommendations_for_players(
                         players,
                         live,
+                        live.training_for(slot),
                         !own,
                         &self.current_intensities,
                         prof,
                     );
                     for r in rows {
-                        if !r.injured && r.runtime_id != 0 && r.current != Some(r.recommended) && seen_rids.insert(r.runtime_id) {
+                        if !r.injured && r.runtime_id != 0 && !self.training_blocked.contains_key(&r.runtime_id) && r.current != Some(r.recommended) && seen_rids.insert(r.runtime_id) {
                             int_batch.push((r.runtime_id, r.recommended));
                         }
                     }
@@ -2179,7 +2201,7 @@ impl IndividualState {
         } else {
             let (rows, _) = build_squad_recommendations(live, &self.current_intensities, self.profile);
             for r in rows {
-                if !r.injured && r.runtime_id != 0 && r.current != Some(r.recommended) && seen_rids.insert(r.runtime_id) {
+                if !r.injured && r.runtime_id != 0 && !self.training_blocked.contains_key(&r.runtime_id) && r.current != Some(r.recommended) && seen_rids.insert(r.runtime_id) {
                     int_batch.push((r.runtime_id, r.recommended));
                 }
             }
@@ -2190,7 +2212,8 @@ impl IndividualState {
         if !self.focus_options.is_empty() {
             let focus_recs = build_focus_recommendations(live);
             for f in focus_recs {
-                if f.runtime_id == 0 {
+                // FM bu oyuncunun antrenmanını şu an değiştirmeye izin vermiyor: göndermek boşuna
+                if f.runtime_id == 0 || self.training_blocked.contains_key(&f.runtime_id) {
                     continue;
                 }
                 if let Some((opt_id, opt_name)) = f.focus.match_option_id(&self.focus_options) {
@@ -2281,6 +2304,14 @@ impl IndividualState {
             .and_then(|c| c.get("manager_runtime_id"))
             .and_then(|v| v.as_u64())
             .unwrap_or(0) as u32;
+        // tanı: son otomatik gönderim (kim, uygulamanın bildiği eski değer, yeni değer); tekrar tekrar
+        // gönderilen değerleri bulmak için. Tek dosya, her gönderimde üzerine yazılır.
+        let diag = json!({
+            "utc": chrono::Utc::now().to_rfc3339(),
+            "intensity": int_batch.iter().map(|(r, l)| json!({"rid": r, "from": self.current_intensities.get(r).map(|c| c.code()), "to": l.code()})).collect::<Vec<_>>(),
+            "focus": foc_batch.iter().map(|(r, id, n)| json!({"rid": r, "from": self.current_focuses.get(r), "to": id, "name": n})).collect::<Vec<_>>(),
+        });
+        let _ = std::fs::write(crate::data_dir().join("last-auto-apply.json"), diag.to_string());
         if write_combined_recommendations(mgr_id, &int_batch, &foc_batch).is_ok() {
             for (rid, lvl) in int_batch {
                 self.current_intensities.insert(rid, lvl);
@@ -3639,6 +3670,13 @@ mod tests {
             int_batch.contains(&(601, IntensityLevel::Double)),
             "U19 Development (18y, 90%) should upgrade to Double: {int_batch:?}"
         );
+
+        // FM bu oyuncunun antrenmanını değiştirmeye izin vermiyorsa (ör. dinlenme) komut gitmez
+        let dump = json!({ "session_ready": true, "training_blocked": { "601": "rest" } });
+        state.training_blocked = parse_bepinex_individual(&dump, &HashMap::new()).training_blocked;
+        let (int_batch, _, _) = state.plan_auto_apply(&live);
+        assert!(int_batch.iter().all(|(rid, _)| *rid != 601), "kilitli oyuncuya gönderilmemeli: {int_batch:?}");
+        assert!(int_batch.contains(&(600, IntensityLevel::Normal)));
     }
 
     #[test]
@@ -3718,6 +3756,7 @@ mod tests {
         let payload = read_cmd_payload(&[600, 601]);
         assert_eq!(payload["runtime_ids"], json!([600, 601]));
         assert_eq!(payload["judge_runtime_id"], 0);
+        assert_eq!(payload["tactical_effectiveness"], true);
         let props: Vec<&str> = payload["properties"].as_array().unwrap().iter().filter_map(|p| p.as_str()).collect();
         assert_eq!(props, ["TrainingIntensityOrRest", "TrainingPosition", "AdditionalFocus", "OOPTraining"]);
 

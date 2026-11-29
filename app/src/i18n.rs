@@ -78,10 +78,6 @@ pub fn code(l: Lang) -> &'static str {
     }
 }
 
-pub fn is_nl() -> bool {
-    get() == Lang::Nl
-}
-
 pub fn is_tr() -> bool {
     get() == Lang::Tr
 }

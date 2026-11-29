@@ -93,9 +93,6 @@ pub enum Side {
 }
 
 impl Line {
-    fn wide(self) -> bool {
-        matches!(self, Line::WideBack | Line::Wide)
-    }
 
     /// De positiecijfers die voor deze linie tellen.
     pub fn positions(self, side: Side) -> &'static [usize] {

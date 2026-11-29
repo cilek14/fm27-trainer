@@ -333,10 +333,6 @@ pub fn short(code: u16) -> &'static str {
     }
 }
 
-pub fn long(code: u16) -> String {
-    model::session_by_code(code).map(str::to_string).unwrap_or_else(|| format!("code {code}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

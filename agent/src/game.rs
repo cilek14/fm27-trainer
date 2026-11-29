@@ -1127,7 +1127,9 @@ pub fn game_date() -> Result<FmDate, String> {
     d.ok_or_else(|| "spel-datum niet leesbaar / game date not readable".into())
 }
 
-/// Een sessiecode zoals FM27 ze kent (0–7, 100–108, 200–203, 220–244, 300–304, 320–322, 400–402, 500, 600).
+/// Of een sessiecode in een veilig bereik valt: bewust ruim, alles tot en met 600 (FM27's codes: 0–10,
+/// 100–109, 200–203, 220–244, 300–304, 320–322, 400–402, 500, 600; FM's eigen kalender gebruikt ook 209).
+/// Een strengere lijst zou weken met een onbekende (nieuwe) code afkeuren; set_week laat zo'n dag ongemoeid.
 fn known_code(c: u16) -> bool {
     c <= 600
 }
@@ -1307,13 +1309,12 @@ pub fn set_week(start: FmDate, days: &[[u16; 3]]) -> Result<usize, String> {
     if days.len() != 7 {
         return Err("een week heeft 7 dagen".into());
     }
+    // Test edilmemiş FM sürümünde, kullanıcı izin vermedikçe yazma yok. Eskiden takvimde ≥ 2 geçerli
+    // hafta varsa izinsiz yazılıyordu; kilit artık yalnızca uygulamaya bağlı değil, agent'ta da tam.
+    writes_allowed()?;
     let c = chain()?;
     let hdr = training_weeks_header(training_team(&c))?;
     let list = weeks_header_ok(hdr).ok_or("weeklijst niet leesbaar")?;
-    let (_, tested) = build();
-    if !tested && !allow_untested() && list.len() < 2 {
-        writes_allowed()?;
-    }
     let today = game_date()?;
     let rec = list
         .into_iter()

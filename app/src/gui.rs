@@ -121,13 +121,10 @@ struct Settings {
     /// (idee en eerste versie: arhxmmmmm, fork forked-fm27-trainer).
     #[serde(default)]
     auto_read: bool,
-    /// Taktik Anlayış (8 alan) + Buy-In verilerini doğrudan FM belleğinden otomatik güncelle.
-    #[serde(default)]
-    auto_memory_sync: bool,
     /// Kondisyon değiştikçe önerilen sakatlık önleyici bireysel yoğunluğu otomatik uygula.
     #[serde(default)]
     auto_individual_intensity: bool,
-    /// Bireysel yoğunluk profili (As Takım: Korumacı / Dengeli / Gelişim Odaklı).
+    /// Bireysel yoğunluk profili (A Takım: Korumacı / Dengeli / Gelişim Odaklı).
     #[serde(default)]
     intensity_profile: individual::IntensityProfile,
     /// Alt yaş / rezerv takımları için varsayılan bireysel yoğunluk profili.
@@ -174,10 +171,11 @@ impl Default for Settings {
             lang: i18n::detect(),
             rate: 1.17,
             capture_delay: true,
-            auto_training: true,
+            // yeni kurulumda kapalı: ilk bağlantıda aylarca ileriye toplu yazma olmasın, kullanıcı önce planı
+            // görsün ve takibi kendisi açsın. Eski ayar dosyalarında alan yoksa `serde(default = "yes")` (değişmez).
+            auto_training: false,
             allow_untested: false,
             auto_read: false,
-            auto_memory_sync: false,
             auto_individual_intensity: false,
             intensity_profile: individual::IntensityProfile::default(),
             youth_intensity_profile: default_youth_intensity_profile(),
@@ -199,6 +197,27 @@ impl Default for Settings {
 impl Settings {
     fn planner_key(team_slot: Option<usize>) -> String {
         team_slot.map_or_else(|| "first".to_string(), |i| i.to_string())
+    }
+
+    /// Akademi Gelişim Modu açıkken bir alt yaş/rezerv takımın seçeneklerini gelişim odaklı yapar ve
+    /// ekranda da öyle gösterir: kamp modu "Oyuncu Gelişimi" (Otomatik ise), gelişim eşiği en fazla %72,
+    /// bireysel yoğunluk "Gelişim Odaklı". A takımda ya da mod kapalıyken hiçbir şeyi değiştirmez.
+    /// Değişiklik olduysa true.
+    pub(crate) fn apply_academy_defaults(&mut self) -> bool {
+        let Some(slot) = self.training_team else { return false };
+        if !self.youth_dev_mode {
+            return false;
+        }
+        let before = (self.planner.camp_mode, self.planner.auto_dev_above, self.profile_for_team(Some(slot)));
+        if self.planner.camp_mode == planner::CampMode::Auto {
+            self.planner.camp_mode = planner::CampMode::PlayerDevelopment;
+        }
+        if self.planner.auto_dev_above > 72.0 {
+            self.planner.auto_dev_above = 72.0;
+        }
+        self.set_profile_for_team(Some(slot), individual::IntensityProfile::Development);
+        let after = (self.planner.camp_mode, self.planner.auto_dev_above, self.profile_for_team(Some(slot)));
+        before != after
     }
 
     /// Seçili takımın `planner`'ını takım başına kayda yazar.
@@ -269,18 +288,12 @@ fn bepinex_dump_file() -> PathBuf {
     crate::data_dir().join("bepinex-tactical-dump.json")
 }
 
-fn peek_bepinex_utc() -> Option<String> {
-    let text = std::fs::read_to_string(bepinex_dump_file()).ok()?;
-    let root: serde_json::Value = serde_json::from_str(&text).ok()?;
-    root.get("updated_utc")?.as_str().map(str::to_string)
-}
-
 fn team_short_label(t: &Value) -> String {
     let own = t.get("own").and_then(|b| b.as_bool()) == Some(true);
     let kind = t.get("kind").and_then(|v| v.as_u64()).unwrap_or(0);
     let age = t.get("age_limit").and_then(|v| v.as_u64()).unwrap_or(100);
     if own || kind == 0 {
-        t!("Eerste elftal", "First Team", "As Takım").to_string()
+        t!("Eerste elftal", "First team", "A Takım").to_string()
     } else if (12..=25).contains(&age) {
         format!("U{age}")
     } else {
@@ -487,10 +500,6 @@ struct App {
     calendar: Vec<CalendarWeek>,
     year: Vec<WeekPlan>,
     live: LiveState,
-    /// Son bellek senkronizasyon sürümü (live.memory_rev ile karşılaştırılır)
-    last_memory_rev: u64,
-    /// Kullanıcı "FM belleğinden oku" butonuna bastıysa yenileme sonrası zorla senkronize et
-    memory_sync_pending: bool,
     /// Son okunan BepInEx dump zaman damgası
     last_bepinex_utc: String,
     last_bepinex_check: std::time::Instant,
@@ -595,8 +604,6 @@ impl App {
                 l
             },
             settings,
-            last_memory_rev: 0,
-            memory_sync_pending: false,
             last_bepinex_utc: String::new(),
             last_bepinex_check: std::time::Instant::now() - std::time::Duration::from_secs(10),
             individual,
@@ -719,6 +726,8 @@ impl App {
         self.settings.manager_club = club;
         // plan ayarları takım başına: şimdikini sakla, yeni takımınkini yükle
         self.settings.switch_planner(next_team);
+        // alt yaş takımı + Akademi Gelişim Modu: gelişim odaklı seçenekler
+        self.settings.apply_academy_defaults();
         self.save_settings();
 
         self.eff = crate::load_effectiveness_for(next_team).unwrap_or_default();
@@ -855,7 +864,22 @@ impl App {
 
     /// Veri kaynağını otomatik seçer: önce oyun eklentisi, yoksa ekran, o da yoksa dosya.
     fn refresh_data_auto(&mut self, ctx: &egui::Context) {
-        if read_bepinex_dump().is_some() {
+        // FM'ye bağlıysa ya da köprü (BepInEx) çalışıyorsa her zaman köprüden oku: köprüden hemen yeni
+        // okuma iste (kadro antrenmanı + Taktiksel Verimlilik) ve dump'ı yeniden işle. Ekran görüntüsü
+        // yalnızca köprü yokken ve "Ekrandan oku" ile.
+        if self.live.connected || bepinex_dump_file().exists() {
+            self.individual.read_requested_at = None;
+            self.individual.maybe_request_read(&self.live);
+            self.sync_from_bepinex(false);
+            self.set_status(
+                t!(
+                    "Gegevens worden uit FM27 gelezen…",
+                    "Reading data from FM27…",
+                    "Veriler FM27'den okunuyor…"
+                ),
+                false,
+            );
+        } else if read_bepinex_dump().is_some() {
             self.sync_from_bepinex(true);
         } else if self.live.connected {
             self.last_auto = std::time::Instant::now();
@@ -1165,13 +1189,13 @@ impl App {
                     3,
                     step3_done,
                     icon::GAUGE,
-                    t!("Open Tactical Effectiveness", "Open Tactical Effectiveness", "Taktiksel Verimlilik ekranını aç"),
+                    t!("Gegevens lezen", "Read data", "Verileri oku"),
                     |ui| {
                         ui.add(
                             egui::Label::new(theme::dim(t!(
-                                "Open het scherm in FM27 en klik op Verileri güncelle.",
-                                "Open Tactical Effectiveness in FM27 and refresh data.",
-                                "FM27'de Taktiksel Verimlilik ekranını aç ve Verileri güncelle'ye tıkla."
+                                "De BepInEx-brug leest Tactical Effectiveness en de training zelf; geen scherm in FM27 nodig. Klik op Gegevens vernieuwen om meteen te lezen.",
+                                "The BepInEx bridge reads Tactical Effectiveness and training by itself; no FM27 screen needed. Click Refresh data to read now.",
+                                "BepInEx köprüsü Taktiksel Verimlilik'i ve antrenmanı kendisi okur; FM27'de ekran açmaya gerek yok. Hemen okumak için Verileri güncelle'ye tıkla."
                             )))
                             .wrap(),
                         );
@@ -1335,6 +1359,8 @@ impl App {
         for (rid, oop) in parsed.current_oop_roles {
             self.individual.current_oop_roles.insert(rid, oop);
         }
+        // köprü kilitli oyuncuların tam listesini tutar: her okumada olduğu gibi al
+        self.individual.training_blocked = parsed.training_blocked;
         for (id, name) in parsed.focus_options {
             self.individual.focus_options.insert(id, name);
         }
@@ -2068,7 +2094,7 @@ impl App {
         }
     }
 
-    /// Tüm sekmelerde çalışan takım seçici şerit (As Takım, U18/U19/U21/B).
+    /// Tüm sekmelerde çalışan takım seçici şerit (A Takım, U18/U19/U21/B).
     fn render_team_bar(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let demo = std::env::var_os("FM27_TEAMS_JSON");
         if let (Some(p), None) = (&demo, &self.live.teams) {
@@ -2162,6 +2188,10 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if theme::toggle(ui, &mut self.settings.youth_dev_mode).changed() {
                             self.live.youth_dev_mode = self.settings.youth_dev_mode;
+                            if self.settings.apply_academy_defaults() {
+                                self.individual.profile = self.settings.profile_for_team(self.settings.training_team);
+                                self.individual.team_profiles = self.settings.team_intensity_profiles.clone();
+                            }
                             self.save_settings();
                             self.week_plan = None;
                             self.year.clear();
@@ -2928,7 +2958,7 @@ impl App {
                     t!(
                         "Individuele trainingsfocus (Eerste elftal)",
                         "Individual focus (First Team)",
-                        "Bireysel antrenman odağı (As Takım)"
+                        "Bireysel antrenman odağı (A Takım)"
                     ),
                     Some(app.settings.intensity_profile.description()),
                     |ui| {
@@ -3636,8 +3666,6 @@ impl eframe::App for App {
                 self.individual.maybe_auto_apply(&self.live);
             }
         }
-        self.last_memory_rev = self.live.memory_rev;
-        let _ = (self.settings.auto_memory_sync, self.memory_sync_pending);
         let auto_active = self.live.connected && (self.settings.auto_training || self.individual.auto_apply_intensity);
         let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
         if minimized && std::env::var_os("FM27_SNAPSHOT").is_none() {
@@ -3744,7 +3772,7 @@ impl eframe::App for App {
                                 let active_slot = self.active_team_slot();
                                 let team_lbl = self
                                     .active_team_short_label()
-                                    .unwrap_or_else(|| t!("Eerste elftal", "First Team", "As Takım").to_string());
+                                    .unwrap_or_else(|| t!("Eerste elftal", "First team", "A Takım").to_string());
                                 individual::render_page(
                                     ui,
                                     ctx,
@@ -3815,27 +3843,6 @@ fn open_path(p: &std::path::Path) {
         } else {
             let _ = std::process::Command::new("explorer.exe").arg(p).spawn();
         }
-    }
-}
-
-fn money(v: i64) -> String {
-    let a = v.unsigned_abs() as f64;
-    let s = if a >= 1e6 { format!("{:.1} M", a / 1e6) } else if a >= 1e3 { format!("{:.0}k", a / 1e3) } else { format!("{a:.0}") };
-    if v < 0 { format!("-{s}") } else { s }
-}
-
-/// De acht onderdelen van FM's Tactical Understanding, in de volgorde van de module.
-const UNDERSTANDING_AREAS: [&str; 8] = ["Passing Style", "Build Up", "Chance Creation", "In Possession Shape", "Line of Engagement", "Pressing Intensity", "Pressing Trap", "Out Of Possession Shape"];
-
-fn morale_label(m: u64) -> &'static str {
-    match m {
-        0..=4 => "Abysmal",
-        5..=7 => "Very Poor",
-        8..=10 => "Poor",
-        11..=13 => "Okay",
-        14..=16 => "Good",
-        17..=18 => "Very Good",
-        _ => "Superb",
     }
 }
 
@@ -4103,6 +4110,43 @@ fn weekday_combo(ui: &mut Ui, id: &str, day: &mut Weekday) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_training_is_off_for_new_installs_but_kept_for_old_settings() {
+        assert!(!Settings::default().auto_training, "yeni kurulum: otomatik takvim takibi kapalı");
+        // alanı olmayan eski bir ayar dosyası: önceki davranış (açık) korunur
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("auto_training");
+        let s: Settings = serde_json::from_value(old).unwrap();
+        assert!(s.auto_training);
+    }
+
+    #[test]
+    fn academy_mode_sets_development_options_only_for_youth_teams() {
+        use crate::individual::IntensityProfile::*;
+        let mut s = Settings::default();
+        s.youth_dev_mode = true;
+        s.planner.auto_dev_above = 80.0;
+        // A takım: dokunulmaz
+        assert!(!s.apply_academy_defaults());
+        assert_eq!(s.planner.camp_mode, planner::CampMode::Auto);
+        // U19: gelişim odaklı
+        s.switch_planner(Some(1));
+        s.set_profile_for_team(Some(1), Protective);
+        assert!(s.apply_academy_defaults());
+        assert_eq!(s.planner.camp_mode, planner::CampMode::PlayerDevelopment);
+        assert_eq!(s.planner.auto_dev_above, 72.0);
+        assert_eq!(s.profile_for_team(Some(1)), Development);
+        assert!(!s.apply_academy_defaults(), "ikinci kez: değişiklik yok");
+        // A takımın ayarları etkilenmedi
+        s.switch_planner(None);
+        assert_eq!(s.planner.camp_mode, planner::CampMode::Auto);
+        assert_eq!(s.planner.auto_dev_above, 80.0);
+        // mod kapalıyken U19'a dokunulmaz
+        s.youth_dev_mode = false;
+        s.switch_planner(Some(2));
+        assert!(!s.apply_academy_defaults());
+    }
 
     #[test]
     fn planner_settings_are_kept_per_team() {

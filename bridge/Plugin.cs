@@ -150,6 +150,8 @@ internal static class InteropChannelPatches
 
     private static readonly ConcurrentDictionary<int, ChannelInfo> Tracked = new();
     private static readonly ConcurrentDictionary<uint, int> CurrentIntensities = new();
+    /// <summary>Bireysel antrenmanı şu an değiştirilemeyen oyuncular ve nedeni (unavailable, not_editable, …).</summary>
+    private static readonly ConcurrentDictionary<uint, string> TrainingBlocked = new();
     private static readonly ConcurrentDictionary<int, string> IntensityOptions = new();
     private static readonly ConcurrentDictionary<uint, int> CurrentFocuses = new();
     private static readonly ConcurrentDictionary<uint, ActivePosRole> CurrentPosRoles = new();
@@ -570,15 +572,20 @@ internal static class InteropChannelPatches
 
             if (info.Kind == ChannelKind.PlayerIntensity)
             {
+                var changed = false;
                 if (info.RuntimeId != 0 && TryExtractIntensity(value, out var lvlLong) && lvlLong is >= 0 and <= 4)
                 {
                     var lvl = (int)lvlLong;
                     if (!CurrentIntensities.TryGetValue(info.RuntimeId, out var prev) || prev != lvl)
                     {
                         CurrentIntensities[info.RuntimeId] = lvl;
-                        FlushLatest();
+                        changed = true;
                     }
                 }
+                if (info.RuntimeId != 0)
+                    changed |= CaptureIntensityMeta(info.RuntimeId, value);
+                if (changed)
+                    FlushLatest();
                 return;
             }
 
@@ -891,6 +898,91 @@ internal static class InteropChannelPatches
             }
         }
         return added;
+    }
+
+    // TrainingIntensityOrRest kaydındaki durum alanları (29 Kas 2026 probe ölçümü)
+    private const uint KeyAvailableForTraining = 2054174515u;
+    private const uint KeyCanEdit = 1299866233u;
+    private const uint KeyCanHumanControl = 1128476976u; // CanHumanControlIndividualTraining
+    private const uint KeyRestDaysRemaining = 1248940083u;
+    private const uint KeyHolidaysRemaining = 2003006826u;
+    private const uint KeyDisplayValue = 1903577654u;
+
+    private static string? ValueText(TypedValue? tv)
+    {
+        if (tv == null || tv.IsNull) return null;
+        try { return tv.AsString() ?? tv.Get()?.ToString(); }
+        catch { return null; }
+    }
+
+    /// <summary>Oyuncunun bireysel antrenmanı şu an değiştirilebilir mi (FM'nin kendi bayrakları) ve seçili
+    /// yoğunluğun FM'deki adı. Değiştirilemiyorsa nedeni <c>training_blocked</c>'a yazılır; uygulama o oyuncuya
+    /// otomatik komut göndermez (dinlenme/izin günü de dahil). Değişiklik olduysa true.</summary>
+    private static bool CaptureIntensityMeta(uint runtimeId, TypedValue? value)
+    {
+        Record? rec = null;
+        try { rec = value?.Get()?.TryCast<Record>(); } catch { }
+        if (rec == null) return false;
+        string? available = null, canEdit = null, humanControl = null, rest = null, holiday = null;
+        TypedValue? row = null;
+        try
+        {
+            var en = rec.GetEnumerator();
+            while (en.MoveNext())
+            {
+                var cur = en.Current;
+                if (cur.Key == KeyAvailableForTraining) available = ValueText(cur.Value);
+                else if (cur.Key == KeyCanEdit) canEdit = ValueText(cur.Value);
+                else if (cur.Key == KeyCanHumanControl) humanControl = ValueText(cur.Value);
+                else if (cur.Key == KeyRestDaysRemaining) rest = ValueText(cur.Value);
+                else if (cur.Key == KeyHolidaysRemaining) holiday = ValueText(cur.Value);
+                else if (cur.Key == KeyIntensityRow) row = cur.Value;
+            }
+        }
+        catch { return false; }
+
+        var changed = false;
+        // seçeneğin adı: satırın PropertyValue → DisplayValue
+        try
+        {
+            var rowRec = row?.Get()?.TryCast<Record>();
+            if (rowRec != null)
+            {
+                long? id = null;
+                string? name = null;
+                var en = rowRec.GetEnumerator();
+                while (en.MoveNext())
+                {
+                    var cur = en.Current;
+                    if (cur.Key == KeyOptionId && TryExtractLong(cur.Value, out var v)) id = v;
+                    else if (cur.Key == KeyDisplayValue) name = ValueText(cur.Value);
+                }
+                if (id is >= 0 and <= 4 && !string.IsNullOrWhiteSpace(name)
+                    && (!IntensityOptions.TryGetValue((int)id.Value, out var old) || old != name))
+                {
+                    IntensityOptions[(int)id.Value] = name!;
+                    changed = true;
+                }
+            }
+        }
+        catch { }
+
+        static bool IsFalse(string? s) => string.Equals(s, "False", StringComparison.OrdinalIgnoreCase);
+        static bool Positive(string? s) => long.TryParse(s, out var n) && n > 0;
+        string? reason = IsFalse(available) ? "unavailable"
+            : IsFalse(canEdit) ? "not_editable"
+            : IsFalse(humanControl) ? "not_human_controlled"
+            : Positive(rest) ? "rest"
+            : Positive(holiday) ? "holiday"
+            : null;
+        if (reason == null)
+            changed |= TrainingBlocked.TryRemove(runtimeId, out _);
+        else if (!TrainingBlocked.TryGetValue(runtimeId, out var prevReason) || prevReason != reason)
+        {
+            TrainingBlocked[runtimeId] = reason;
+            changed = true;
+        }
+        return changed;
     }
 
     private static bool TryExtractIntensity(TypedValue? tv, out long val)
@@ -1298,6 +1390,10 @@ internal static class InteropChannelPatches
                 foreach (var kv in CurrentOopRoles)
                     oopRoles[kv.Key.ToString()] = kv.Value;
 
+                var blocked = new Dictionary<string, string>();
+                foreach (var kv in TrainingBlocked)
+                    blocked[kv.Key.ToString()] = kv.Value;
+
                 var focusOpts = new Dictionary<string, string>();
                 foreach (var kv in FocusOptions)
                     focusOpts[kv.Key.ToString()] = kv.Value;
@@ -1320,6 +1416,7 @@ internal static class InteropChannelPatches
                     ["last_tactic_key"] = _lastEntryKey,
                     ["current_intensities"] = intensities,
                     ["intensity_options"] = intensityOpts,
+                    ["training_blocked"] = blocked,
                     ["current_focuses"] = focuses,
                     ["current_pos_roles"] = posRoles,
                     ["current_oop_roles"] = oopRoles,

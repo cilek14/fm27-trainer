@@ -47,6 +47,10 @@ internal static class TrainingReadPatches
         /// <summary>Judge bağlamı: yoksa ya da 0 ise kökteki Human (menajer); başka bir sayı = o kişinin
         /// PersonReference'ı. Judge olmadan FM Additional Focus ve OOP rolü için kanal açmıyor.</summary>
         public uint? judge_runtime_id { get; set; }
+        /// <summary>Takımın Taktiksel Verimlilik'ini de oku (FM'de ekran açmadan): TeamTacticReference
+        /// (tür 126, oturum, 1651271022 = 1, takım) → TacticalEffectiveness. Değer mevcut yakalama koduyla
+        /// dump'ın "data" kısmına düşer.</summary>
+        public bool? tactical_effectiveness { get; set; }
     }
 
     private sealed record Pending(uint Id, Bindings.Key Node, long StartedMs);
@@ -58,6 +62,10 @@ internal static class TrainingReadPatches
     private static Il2CppSystem.Object? _owner;
     private static Bindings.Key? _teamNode;
     private static Bindings.Key? _judgeNode;
+    private static bool _wantTactic;
+    private static bool _tacticBound;
+    private const uint PairTeamRef = 1685218662u;
+    private const uint PairTacticFlag = 1651271022u;
     private static string[] _props = DefaultProps;
     private static uint _judgeId;
     private static long _lastPollMs;
@@ -122,6 +130,11 @@ internal static class TrainingReadPatches
             if (id != 0 && ids.Count < MaxPlayers && ids.Add(id)) Queue.Enqueue(id);
         _props = cmd?.properties is { Count: > 0 } ps ? ps.ToArray() : DefaultProps;
         _judgeId = cmd?.judge_runtime_id ?? 0;
+        _wantTactic = cmd?.tactical_effectiveness == true;
+        _tacticBound = false;
+        // yalnızca Taktiksel Verimlilik isteniyorsa da (oyuncu yok) bir tur çalışsın
+        if (ids.Count == 0 && _wantTactic)
+            Queue.Enqueue(0);
         _players = ids.Count;
         _values = 0;
         _error = null;
@@ -165,6 +178,12 @@ internal static class TrainingReadPatches
     {
         EnsureContext(bindings);
         _owner ??= new Il2CppSystem.Object();
+        if (_wantTactic && !_tacticBound)
+        {
+            _tacticBound = true;
+            BindTactic(bindings, now);
+        }
+        if (id == 0) return; // yalnızca Taktiksel Verimlilik turu
 
         // FM işleyiciyi kaynağın tipine göre seçer: düz InteropReference değil, PlayerTrainingReference
         var pairs = InteropChannelPatches.BuildPlayerTargetRef(InteropChannelPatches._managerRefVal, id).m_id;
@@ -186,6 +205,40 @@ internal static class TrainingReadPatches
             if (!key.IsValid())
                 Log("bind_invalid", new() { ["runtime_id"] = id, ["property"] = p });
         }
+    }
+
+    /// <summary>Takımın taktik referansını (FM'nin kendi ekranındakiyle aynı çiftler) geçici dala koyup
+    /// TacticalEffectiveness'e bağlanır. Takım referansı kökteki Human.Team'den alınır.</summary>
+    private static void BindTactic(Bindings bindings, long now)
+    {
+        var team = bindings.Get(Il2CppSystem.MemoryExtensions.AsSpan("Human.Team"));
+        var teamPairs = team?.Get()?.TryCast<InteropReference>()?.m_id;
+        var teamVal = 0;
+        if (teamPairs != null)
+            for (var i = 0; i < teamPairs.Count; i++)
+                if (teamPairs[i].ID == PairTeamRef) teamVal = teamPairs[i].Value;
+        if (teamVal == 0)
+        {
+            Log("tactic_skip", new() { ["reason"] = "Human.Team referansında takım yok" });
+            return;
+        }
+        var pairs = new Il2CppSystem.Collections.Generic.List<InteropReference.Pair>();
+        pairs.Add(new InteropReference.Pair(825307168u, 126)); // referans türü: takım taktiği
+        if (InteropChannelPatches._sessionId != 0)
+            pairs.Add(new InteropReference.Pair(1198877028u, InteropChannelPatches._sessionId));
+        pairs.Add(new InteropReference.Pair(PairTacticFlag, 1));
+        pairs.Add(new InteropReference.Pair(PairTeamRef, teamVal));
+        var path = Il2CppSystem.MemoryExtensions.AsSpan($"{Root}.tactic");
+        var node = bindings.Set(ref path, TypedValue.Create(new TeamTacticReference(pairs)), Bindings.NodeFlags.Temporary, Bindings.SetFlags.Default);
+        InFlight.Add(new Pending(0, node, now));
+
+        Action<Bindings.Key, TypedValue> onValue = (_, _) => _values++;
+        Bindings.ValueChangedCallback cb = onValue;
+        KeepAlive.Add(onValue);
+        KeepAlive.Add(cb);
+        var bindPath = Il2CppSystem.MemoryExtensions.AsSpan($"{Root}.tactic.TacticalEffectiveness");
+        var key = bindings.BindOneShot(ref bindPath, _owner, cb);
+        Log("tactic_bind", new() { ["team"] = teamVal, ["valid"] = key.IsValid() });
     }
 
     private static void RemoveFinished(Bindings bindings, long now, bool force)

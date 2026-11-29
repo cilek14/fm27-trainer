@@ -251,14 +251,8 @@ pub fn dispatch(req: &Value) -> Result<Value, String> {
             let hits = mem::scan_u64(&set, limit);
             Ok(json!(hits.iter().map(|(a, _)| format!("{a:#x}")).collect::<Vec<_>>()))
         }
-        "write" => {
-            // alleen schrijven als het geheugen precies `expect` bevat (onderzoek/training)
-            let a = addr(req, "addr")?;
-            let expect = unhex(req.get("expect").and_then(|v| v.as_str()).ok_or("expect ontbreekt")?)?;
-            let new = unhex(req.get("hex").and_then(|v| v.as_str()).ok_or("hex ontbreekt")?)?;
-            mem::write_checked(a, &expect, &new)?;
-            Ok(json!({"written": new.len()}))
-        }
+        // Ham bellek yazma komutu ("write") kaldırıldı (fork kuralı: agent oyuna yalnızca antrenman
+        // takvimini yazar, `set_week`/`undo`). Araştırma komutları yalnızca okur.
         _ => Err(format!("onbekende opdracht '{cmd}'")),
     }
 }
