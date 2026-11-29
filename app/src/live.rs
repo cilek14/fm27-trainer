@@ -465,7 +465,9 @@ impl LiveState {
         // de wedstrijden erin veranderen (loting, verplaatsing); dat zetten we hier weer recht.
         // een testopname (FM27_SNAPSHOT) mag nooit iets in FM veranderen
         let snapshot = std::env::var_os("FM27_SNAPSHOT").is_some();
-        if auto && !snapshot && self.connected && !self.busy() && self.last_auto.is_none_or(|t| t.elapsed().as_secs() >= 8) {
+        // ungeteste build: alleen lezen totdat de gebruiker 'Aanpassen op niet-geteste FM-versie' inschakelt
+        let read_only = self.untested_build && !self.allow_untested;
+        if auto && !snapshot && self.connected && !read_only && !self.busy() && self.last_auto.is_none_or(|t| t.elapsed().as_secs() >= 8) {
             self.last_auto = Some(Instant::now());
             self.training_job(ctx, eff, settings, true, false, true);
         }

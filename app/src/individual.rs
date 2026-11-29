@@ -2152,6 +2152,10 @@ impl IndividualState {
         if !self.auto_apply_intensity || !live.connected || !self.session_ready {
             return;
         }
+        // ungeteste build: alleen lezen totdat de gebruiker 'Aanpassen op niet-geteste FM-versie' inschakelt
+        if live.untested_build && !live.allow_untested {
+            return;
+        }
         if self.last_auto_apply.is_some_and(|t| t.elapsed().as_secs() < 8) {
             return;
         }

@@ -53,6 +53,15 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
 - Sürüm: `docs/RELEASING.md` (sürümü `app/` ve `agent/` Cargo.toml'da artır, `v*` etiketi → GitHub Actions
   Windows zip + macOS DMG + SHA256SUMS; köprü DLL'i elle yüklenir). Etiket/release yalnızca kullanıcı isterse.
 
+## Fork ölçümleri
+
+- **Steam 26797085 Windows** = `PE-6AFF57A2-1849A000` (29 Kas 2026, Beşiktaş save'i, 12 Ağustos 2027): staff
+  `0x587B900`, clubs `0x587BA70`, tarih `0x58268E0`. Salt okunur ölçüldü; `discover` staff/clubs'ı buldu ama tarihi
+  bulamadı (staff−tarih `0x55020`, eski Windows build'lerinde `0x564A0`: ±0x400 penceresinin dışında). Tarih,
+  staff'ın önündeki 512 KiB'ta tarih benzeri tek değerdi ve FM ekranıyla aynı. `BUILDS`'te **`writes_tested: false`**:
+  uygulamanın yazma kilidi (`untested_build && !allow_untested`, `live.rs`/`individual.rs`) buna bağlı; yazma test
+  edilmeden `true` yapma. Test: `build_26797085_profile_stays_read_only`.
+
 ## Upstream teknik notları (Hollandaca, referans)
 
 ### Hoe live werkt op Windows

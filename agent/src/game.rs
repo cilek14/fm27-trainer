@@ -187,6 +187,12 @@ pub const BUILDS: &[Build] = &[
     // trainingsdag elk met undo en exact terug; verkopen en tactisch begrip als droge controle.
     // Windows en de Intel-helft van deze update: geen profiel, die zoekt de app zelf op (alleen lezen).
     Build { id: "869F5F90-FD89-3606-8AE4-2B4A7F02F324", label: "Steam 26620374 macOS arm64", writes_tested: true, current_date: 0x5781DC8, staff: 0x57A3010, clubs: 0x57A3180 },
+    // ---- Steam 26797085 Windows (fork, 29 nov 2026) ----
+    // Salt okunur ölçüldü (Beşiktaş save'i, 12 Ağustos 2027): `discover` staff/clubs'ı iki kez aynı buldu
+    // (clubs = staff + 0x170). Tarih `discover`'ın penceresinin dışında (staff−date 0x55020, bilinen
+    // Windows build'lerinde 0x564A0); staff'ın önündeki 512 KiB'ta tarih benzeri tek değer buydu ve FM'nin
+    // ekranındaki tarihle aynı. Yazma test edilmedi: writes_tested false kalmalı (uygulamanın kilidi buna bağlı).
+    Build { id: "PE-6AFF57A2-1849A000", label: "Steam 26797085 Windows", writes_tested: false, current_date: 0x58268E0, staff: 0x587B900, clubs: 0x587BA70 },
     // Intel-helft van de Mac-versie (Intel-Macs, of Apple silicon onder Rosetta): nooit door dit project getest
     Build { id: "0981AB31-AC3B-3D93-944F-47FE4B59CD9E", label: "Steam 26340721 macOS Intel", writes_tested: false, current_date: 0x5C69700, staff: 0x5C89210, clubs: 0x5C89380 },
     Build { id: "94CDDC80-8474-327A-85E0-E4FF95DC6893", label: "Steam 26385295 macOS Intel", writes_tested: false, current_date: 0x5CE3700, staff: 0x5D03230, clubs: 0x5D033A0 },
