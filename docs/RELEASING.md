@@ -21,8 +21,8 @@ git add bridge/dist
 
 ```bash
 git tag vX.Y.Z
-git push public-releases main
-git push public-releases vX.Y.Z
+git push origin main
+git push origin vX.Y.Z
 ```
 
 GitHub Actions builds:
