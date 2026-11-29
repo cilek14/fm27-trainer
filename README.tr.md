@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img alt="Sürüm" src="https://img.shields.io/badge/sürüm-v1.5.0-10b981">
+  <img alt="Sürüm" src="https://img.shields.io/badge/sürüm-v1.5.1-10b981">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-13%2B%20Universal-111111?logo=apple">
   <img alt="Lisans" src="https://img.shields.io/badge/lisans-GPL--3.0-blue">
