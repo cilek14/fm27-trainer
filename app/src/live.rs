@@ -194,6 +194,11 @@ impl LiveState {
         self.rx.is_some() || self.train_rx.is_some()
     }
 
+    /// Antrenman planlama/yazma işi sürüyor mu (`train_status` o sırada ilerleme mesajıdır).
+    pub fn training_busy(&self) -> bool {
+        self.train_rx.is_some()
+    }
+
     /// De tactieken en de attributen van de selectie ophalen (alleen lezen).
     pub fn load_tactics(&mut self, ctx: &egui::Context) {
         if self.tactics_rx.is_some() {

@@ -292,6 +292,12 @@ fn calendar_file_for(team: Option<usize>) -> PathBuf {
     }
 }
 
+/// Bir başarı bildirimi kalıcı durum satırını kaldırır mı: ilerleme mesajını her zaman; okuma kaynaklı bir
+/// hata/uyarıyı yalnızca tam bir veri okuması (`read_success`); diğer kalıcı mesajları asla.
+fn status_cleared_by_success(progress: bool, status_from_read: bool, read_success: bool) -> bool {
+    progress || (status_from_read && read_success)
+}
+
 fn bepinex_dump_file() -> PathBuf {
     crate::data_dir().join("bepinex-tactical-dump.json")
 }
@@ -485,6 +491,11 @@ struct App {
     eff: Effectiveness,
     status: String,
     status_error: bool,
+    /// `status` bir ilerleme mesajı ("okunuyor…"): iş bitince ya da bir başarı bildirimi gelince kalkar.
+    /// None = kalıcı (hata, uyarı, kullanıcıdan istenen bir şey): bildirimler onu silmez.
+    status_progress: Option<std::time::Instant>,
+    /// `status` bir veri okuma yolundan geldi (eksik okuma, "veri bulunamadı"…): tam bir okuma bunu kaldırır
+    status_read: bool,
     /// oyun eklentisi (bridge DLL) durumu; None = henüz bakılmadı
     bridge: Option<crate::bridge_install::BridgeView>,
     /// FM bağlantısının önceki karedeki durumu: kapanınca (true → false) bridge bir kez daha denenir
@@ -500,7 +511,21 @@ struct App {
     image_path: String,
     show_file: bool,
     edit_mode: bool,
+    /// "Başlayalım" kartı veri varken de Ana ekranda gösterilsin (şeritteki "Nasıl bağlanırım?", `--setup`)
     show_setup: bool,
+    /// "Başlayalım" kartına kaydır ve kısa süre vurgula (vurgunun başladığı an)
+    setup_focus: Option<std::time::Instant>,
+    /// kart bilerek açıldı (`--setup`, `FM27_SETUP`, Windows'ta köprü kurulu değilken ilk açılış): veri gelince
+    /// kendiliğinden kapanmaz
+    setup_forced: bool,
+    /// önceki karede veri var mıydı: veri gelince (false → true) istenen kart kapanır
+    prev_has_data: bool,
+    /// eklenti verisi dosyası var mı (macOS/Linux): her karede diske bakmamak için önbellek
+    plugin_dump_cache: Option<(std::time::Instant, bool)>,
+    /// kart bir sonraki çizimde görünür alana kaydırılsın
+    setup_scroll: bool,
+    /// başarı/bilgi bildirimleri (4 sn); hatalar `status` şeridinde kalır
+    toasts: theme::Toasts,
     plan_tab: PlanTab,
     factor_sort: FactorSort,
     week_start: String,
@@ -585,6 +610,8 @@ impl App {
             show_adv_thresholds: false,
             status: String::new(),
             status_error: false,
+            status_progress: None,
+            status_read: false,
             bridge: None,
             bridge_prev_connected: false,
             bridge_checked_at: std::time::Instant::now(),
@@ -598,6 +625,12 @@ impl App {
             edit_mode: false,
             // Setup.exe uygulamayı `--setup` ile açar
             show_setup: std::env::var_os("FM27_SETUP").is_some() || std::env::args().any(|a| a == "--setup"),
+            setup_focus: None,
+            setup_forced: std::env::var_os("FM27_SETUP").is_some() || std::env::args().any(|a| a == "--setup"),
+            prev_has_data: true,
+            plugin_dump_cache: None,
+            setup_scroll: false,
+            toasts: theme::Toasts::default(),
             plan_tab: if season_page { PlanTab::Season } else { PlanTab::Week },
             factor_sort: FactorSort::ByScore,
             week_start: monday.format("%Y-%m-%d").to_string(),
@@ -723,7 +756,8 @@ impl App {
                 matches!(v.inspection.state, crate::bridge_install::BridgeState::NotInstalled | crate::bridge_install::BridgeState::Outdated { .. })
             })
         {
-            self.show_setup = true;
+            self.focus_setup();
+            self.setup_forced = true;
         }
     }
 
@@ -915,7 +949,7 @@ impl App {
             let r = crate::bridge_install::install(&dir, crate::bridge_install::EMBEDDED_DLL, &crate::bridge_install::fm_running_from);
             self.refresh_bridge();
             match r {
-                Ok(()) => self.set_status(t!("Spelplugin bijgewerkt.", "Game plugin updated.", "Oyun eklentisi güncellendi."), false),
+                Ok(()) => self.notify(t!("Spelplugin bijgewerkt.", "Game plugin updated.", "Oyun eklentisi güncellendi.")),
                 Err(e) => {
                     let msg = e.to_string();
                     if let Some(v) = &mut self.bridge {
@@ -927,9 +961,76 @@ impl App {
         }
     }
 
+    /// Kalıcı durum şeridi: hatalar, uyarılar ve kullanıcının yapması gereken bir şey.
     fn set_status(&mut self, msg: impl Into<String>, error: bool) {
         self.status = msg.into();
         self.status_error = error;
+        self.status_progress = None;
+        self.status_read = false;
+    }
+
+    /// Okuma yolunun hata/uyarısı: kalıcı, ama sonraki tam bir okuma (`notify_read`) onu kaldırır.
+    fn set_read_status(&mut self, msg: impl Into<String>, error: bool) {
+        self.set_status(msg, error);
+        self.status_read = true;
+    }
+
+    /// Tam veri üreten bir okumanın başarı bildirimi: ilerleme mesajını ve okuma kaynaklı eski hata/uyarıları
+    /// kaldırır; kurulum hatası gibi ilgisiz kalıcı mesajlar kalır.
+    fn notify_read(&mut self, msg: impl Into<String>) {
+        if status_cleared_by_success(self.status_progress.is_some(), self.status_read, true) {
+            self.status.clear();
+            self.status_error = false;
+            self.status_progress = None;
+            self.status_read = false;
+        }
+        self.toasts.push(msg);
+    }
+
+    /// İlerleme mesajı: kalıcı şeritte (bildirim değil), iş bitince kalkar.
+    fn set_progress(&mut self, msg: impl Into<String>) {
+        self.status = msg.into();
+        self.status_error = false;
+        self.status_progress = Some(std::time::Instant::now());
+    }
+
+    /// Tamamlanmış bir işin başarı mesajı: 4 sn'lik bildirim. Yalnızca bir ilerleme mesajının yerini alır;
+    /// kalıcı hata ve uyarılar (eksik okuma, kurulum hatası…) yerinde kalır.
+    fn notify(&mut self, msg: impl Into<String>) {
+        if status_cleared_by_success(self.status_progress.is_some(), self.status_read, false) {
+            self.status.clear();
+            self.status_progress = None;
+        }
+        self.toasts.push(msg);
+    }
+
+    /// Oyun eklentisi kurulu mu ya da veri yazmış mı: kuruluysa veriler ekran açmadan okunur.
+    /// Windows: köprü taramasının sonucu (eski bir dump dosyası sayılmaz). Diğer platformlar: köprünün
+    /// yazdığı dosya, birkaç saniyede bir bakılır.
+    fn plugin_present(&mut self) -> bool {
+        if cfg!(windows) {
+            use crate::bridge_install::BridgeState;
+            return self
+                .bridge
+                .as_ref()
+                .is_some_and(|v| matches!(v.inspection.state, BridgeState::UpToDate | BridgeState::Outdated { .. }));
+        }
+        match self.plugin_dump_cache {
+            Some((t, v)) if t.elapsed().as_secs() < 3 => v,
+            _ => {
+                let v = bepinex_dump_file().exists();
+                self.plugin_dump_cache = Some((std::time::Instant::now(), v));
+                v
+            }
+        }
+    }
+
+    /// Şeritteki "Nasıl bağlanırım?": tek kurulum akışı Ana ekrandaki "Başlayalım" kartıdır.
+    fn focus_setup(&mut self) {
+        self.page = Page::Home;
+        self.show_setup = true;
+        self.setup_focus = Some(std::time::Instant::now());
+        self.setup_scroll = true;
     }
 
     fn has_data(&self) -> bool {
@@ -1023,7 +1124,7 @@ impl App {
         });
         self.analysis_rx = Some(rx);
         if !self.auto_pending {
-            self.set_status(t!("Bezig met uitlezen…", "Reading…"), false);
+            self.set_progress(t!("Bezig met uitlezen…", "Reading…"));
         }
     }
 
@@ -1085,14 +1186,18 @@ impl App {
                             "Not right? Attach last-breakdown.png and last-analysis.txt from the app folder (Settings → Open app folder) to your report."
                         ));
                     }
-                    self.set_status(msg, incomplete);
+                    if incomplete {
+                        self.set_read_status(msg, true);
+                    } else {
+                        self.notify_read(msg);
+                    }
                     self.week_plan = None;
                     self.year.clear();
                 }
                 Err(e) => {
                     if std::mem::take(&mut self.auto_fallback_file) && !auto {
                         self.show_file = true;
-                        self.set_status(
+                        self.set_read_status(
                             t!(
                                 "Kies hieronder een schermafbeelding (PNG) om uit bestand te lezen.",
                                 "Select a Breakdown screenshot (PNG) below to read from file.",
@@ -1101,7 +1206,7 @@ impl App {
                             false,
                         );
                     } else {
-                        self.set_status(e, true);
+                        self.set_read_status(e, true);
                     }
                 }
             }
@@ -1114,17 +1219,15 @@ impl App {
         // okuma iste (kadro antrenmanı + Taktiksel Verimlilik) ve dump'ı yeniden işle. Ekran görüntüsü
         // yalnızca köprü yokken ve "Ekrandan oku" ile.
         if self.live.connected || bepinex_dump_file().exists() {
+            // önce ilerleme mesajı, sonra eşitleme: eşitleme bir başarı bildirimi verirse mesajı kaldırır
+            self.set_progress(t!(
+                "Gegevens worden uit FM27 gelezen…",
+                "Reading data from FM27…",
+                "Veriler FM27'den okunuyor…"
+            ));
             self.individual.read_requested_at = None;
             self.individual.maybe_request_read(&self.live);
             self.sync_from_bepinex(false);
-            self.set_status(
-                t!(
-                    "Gegevens worden uit FM27 gelezen…",
-                    "Reading data from FM27…",
-                    "Veriler FM27'den okunuyor…"
-                ),
-                false,
-            );
         } else if read_bepinex_dump().is_some() {
             self.sync_from_bepinex(true);
         } else if self.live.connected {
@@ -1323,13 +1426,9 @@ impl App {
                     theme::status_dot(ui, col);
                     ui.add(egui::Label::new(RichText::new(msg).size(13.0).color(theme::TEXT)).truncate());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let btn_lbl = if self.show_setup {
-                            t!("Sluiten", "Close", "Kapat")
-                        } else {
-                            t!("Hoe verbind ik?", "How do I connect?", "Nasıl bağlanırım?")
-                        };
-                        if theme::small_button(ui, btn_lbl, true).clicked() {
-                            self.show_setup = !self.show_setup;
+                        // ayrı bir adım listesi yok: Ana ekrandaki "Başlayalım" kartına götürür ve vurgular
+                        if theme::small_button(ui, t!("Hoe verbind ik?", "How do I connect?", "Nasıl bağlanırım?"), true).clicked() {
+                            self.focus_setup();
                         }
                     });
                 });
@@ -1337,147 +1436,188 @@ impl App {
         ui.add_space(10.0);
     }
 
-    fn render_setup_flow(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        let step1_done = self.live.connected;
-        let step2_done = self.live.connected && self.live.club.is_some();
-        let step3_done = self.has_data();
-        let mut trigger_start = false;
-        let mut trigger_reconnect = false;
-        let mut trigger_refresh = false;
-        let mut close = false;
-        let windows = cfg!(windows);
+    /// "Başlayalım" kartı: uygulamanın tek kurulum akışı (Ana ekran). Adımlar `home::setup_steps`'ten gelir;
+    /// numaralar 1'den başlar ve gizlenen adım numara atlatmaz.
+    fn render_start_card(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        use crate::home::SetupStep;
+        let has_data = self.has_data();
+        let connected = self.live.connected;
+        let club_loaded = connected && self.live.club.is_some();
         let live_supported = agent::LIVE_SUPPORTED;
+        let mac = cfg!(target_os = "macos");
         let busy = self.live.busy() || self.analysis_rx.is_some();
+        let steps = crate::home::setup_steps(cfg!(windows), self.plugin_present());
+        let (mut trigger_start, mut trigger_reconnect, mut trigger_refresh, mut close) = (false, false, false, false);
 
-        theme::card_accent(ui, theme::ACCENT, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(theme::ic(icon::PLUGS_CONNECTED).color(theme::ACCENT_HI).size(18.0));
-                ui.label(theme::h2(t!("Verbinden met FM27", "Connect to FM27", "FM27'ye bağlanma adımları")));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::small_button(ui, t!("Sluiten", "Close", "Kapat"), true).clicked() {
-                        close = true;
+        let flash = self.setup_focus.map(|t| t.elapsed().as_secs_f32()).filter(|s| *s < 1.6);
+        if flash.is_none() {
+            self.setup_focus = None;
+        }
+
+        let draw_step = |ui: &mut Ui, n: u8, step: SetupStep, start: &mut bool, reconnect: &mut bool, refresh: &mut bool| match step {
+            SetupStep::Bridge => {}
+            SetupStep::StartFm => theme::step_card_status(ui, n, connected, icon::PLAY, t!("Start FM27", "Start FM27", "FM27'yi başlat"), |ui| {
+                // modül yalnızca macOS'ta: Windows'ta uygulama fm.exe'yi dışarıdan okur
+                ui.add(
+                    egui::Label::new(theme::dim(if mac {
+                        t!(
+                            "Start FM27 met de module via Steam.",
+                            "Launch FM27 with the module via Steam.",
+                            "Steam açıkken FM27'yi modül ile başlat."
+                        )
+                    } else {
+                        t!(
+                            "Start FM27 (Steam of Game Pass).",
+                            "Start FM27 (Steam or Game Pass).",
+                            "FM27'yi başlat (Steam veya Game Pass)."
+                        )
+                    }))
+                    .wrap(),
+                );
+                if !connected && live_supported {
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let start_lbl = if mac {
+                            t!("Start FM met module", "Start FM with module", "FM27'yi modülle başlat")
+                        } else {
+                            t!("Start FM27", "Start FM27", "FM27'yi başlat")
+                        };
+                        if theme::small_button(ui, start_lbl, !busy).clicked() {
+                            *start = true;
+                        }
+                        if theme::small_button(ui, t!("Opnieuw verbinden", "Reconnect", "Yeniden bağlan"), !busy).clicked() {
+                            *reconnect = true;
+                        }
+                    });
+                }
+            }),
+            SetupStep::LoadSave => theme::step_card_status(ui, n, club_loaded, icon::FOLDER_OPEN, t!("Laad je save", "Load your save", "Kariyerini yükle"), |ui| {
+                ui.add(
+                    egui::Label::new(theme::dim(t!(
+                        "Laad je carrière; de app verbindt vanzelf.",
+                        "Load your save; the app connects automatically.",
+                        "Kariyerini yükle; uygulama oyuna otomatik bağlanır."
+                    )))
+                    .wrap(),
+                );
+            }),
+            SetupStep::OpenScreen | SetupStep::Refresh => {
+                let screen = step == SetupStep::OpenScreen;
+                let (title, desc) = if screen {
+                    (
+                        t!("Open Tactical Effectiveness", "Open Tactical Effectiveness", "Taktiksel Verimlilik ekranını aç"),
+                        t!(
+                            "Open het scherm in FM27 en klik op Gegevens vernieuwen.",
+                            "Open Tactical Effectiveness in FM27 and refresh data.",
+                            "FM27'de Taktiksel Verimlilik ekranını aç ve Verileri güncelle'ye tıkla."
+                        ),
+                    )
+                } else {
+                    (
+                        t!("Gegevens vernieuwen", "Refresh data", "Verileri güncelle"),
+                        t!(
+                            "De spelplugin leest de gegevens zonder scherm in FM27. Klik om nu te lezen.",
+                            "The game plugin reads the data without a screen in FM27. Click to read now.",
+                            "Oyun eklentisi verileri FM27'de ekran açmadan okur. Hemen okumak için tıkla."
+                        ),
+                    )
+                };
+                theme::step_card_status(ui, n, has_data, icon::GAUGE, title, |ui| {
+                    ui.add(egui::Label::new(theme::dim(desc)).wrap());
+                    ui.add_space(6.0);
+                    if theme::small_button(ui, t!("Gegevens vernieuwen", "Refresh data", "Verileri güncelle"), !busy).clicked() {
+                        *refresh = true;
                     }
                 });
-            });
-            ui.add_space(8.0);
-            if !live_supported {
-                ui.label(theme::dim(t!(
-                    "Live-verbinding is op dit systeem niet beschikbaar; uitlezen en plannen werken wel.",
-                    "Live connection is unavailable on this system; reading and planning still work.",
-                    "Canlı bağlantı bu sistemde kullanılamıyor; okuma ve planlama özellikleri yine çalışır."
-                )));
             }
-            let draw_step1 = |ui: &mut Ui, trigger_start: &mut bool, trigger_reconnect: &mut bool| {
-                theme::step_card_status(
-                    ui,
-                    2,
-                    step1_done,
-                    icon::PLAY,
-                    t!("Start FM27", "Start FM27", "FM27'yi başlat"),
-                    |ui| {
-                        ui.add(
-                            egui::Label::new(theme::dim(if windows {
-                                t!(
-                                    "Start FM27 via Steam, Game Pass of Epic.",
-                                    "Launch FM27 via Steam, Game Pass or Epic.",
-                                    "FM27'yi Steam, Game Pass veya Epic üzerinden başlat."
-                                )
-                            } else {
-                                t!(
-                                    "Start FM27 met de module via Steam.",
-                                    "Launch FM27 with the module via Steam.",
-                                    "Steam açıkken FM27'yi modül ile başlat."
-                                )
-                            }))
-                            .wrap(),
-                        );
-                        if !step1_done && live_supported {
-                            ui.add_space(6.0);
-                            ui.horizontal_wrapped(|ui| {
-                                let start_lbl = if windows {
-                                    t!("Start FM27", "Start FM27", "FM27'yi başlat")
-                                } else {
-                                    t!("Start FM met module", "Start FM with module", "FM27'yi modülle başlat")
-                                };
-                                if theme::small_button(ui, start_lbl, !busy).clicked() {
-                                    *trigger_start = true;
-                                }
-                                if theme::small_button(ui, t!("Opnieuw verbinden", "Reconnect", "Yeniden bağlan"), !busy).clicked() {
-                                    *trigger_reconnect = true;
+        };
+
+        let resp = ui
+            .scope(|ui| {
+                theme::card_accent(ui, theme::ACCENT, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(theme::ic(icon::SPARKLE).color(theme::ACCENT_HI).size(18.0));
+                        ui.label(theme::h2(t!("Laten we beginnen", "Let's get started", "Başlayalım")));
+                        // veri varken kart yalnızca istenince açılır: kapatılabilir
+                        if has_data {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if theme::small_button(ui, t!("Sluiten", "Close", "Kapat"), true).clicked() {
+                                    close = true;
                                 }
                             });
                         }
-                    },
-                );
-            };
-            let draw_step2 = |ui: &mut Ui| {
-                theme::step_card_status(
-                    ui,
-                    3,
-                    step2_done,
-                    icon::FOLDER_OPEN,
-                    t!("Laad je save", "Load your save", "Kariyerini yükle"),
-                    |ui| {
+                    });
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(theme::dim(t!(
+                            "Volg deze stappen om echte FM27-gegevens te lezen en je eerste trainingsweek op maat te plannen.",
+                            "Follow these steps to read your real FM27 data and plan your first tailored week.",
+                            "Gerçek FM27 verilerinizi okumak ve takımınıza özel ilk haftalık planı oluşturmak için bu adımları izleyin."
+                        )))
+                        .wrap(),
+                    );
+                    if !live_supported {
+                        ui.add_space(4.0);
                         ui.add(
-                            egui::Label::new(theme::dim(t!(
-                                "Laad je carrière; de app verbindt vanzelf.",
-                                "Load your save; the app connects automatically.",
-                                "Kariyerini yükle; uygulama oyuna otomatik bağlanır."
+                            egui::Label::new(theme::faint(t!(
+                                "Live-verbinding is op dit systeem niet beschikbaar; uitlezen en plannen werken wel.",
+                                "Live connection is unavailable on this system; reading and planning still work.",
+                                "Canlı bağlantı bu sistemde kullanılamıyor; okuma ve planlama özellikleri yine çalışır."
                             )))
                             .wrap(),
                         );
-                    },
-                );
-            };
-            let draw_step3 = |ui: &mut Ui, trigger_refresh: &mut bool| {
-                theme::step_card_status(
-                    ui,
-                    4,
-                    step3_done,
-                    icon::GAUGE,
-                    t!("Gegevens lezen", "Read data", "Verileri oku"),
-                    |ui| {
-                        ui.add(
-                            egui::Label::new(theme::dim(t!(
-                                "De BepInEx-brug leest Tactical Effectiveness en de training zelf; geen scherm in FM27 nodig. Klik op Gegevens vernieuwen om meteen te lezen.",
-                                "The BepInEx bridge reads Tactical Effectiveness and training by itself; no FM27 screen needed. Click Refresh data to read now.",
-                                "BepInEx köprüsü Taktiksel Verimlilik'i ve antrenmanı kendisi okur; FM27'de ekran açmaya gerek yok. Hemen okumak için Verileri güncelle'ye tıkla."
-                            )))
-                            .wrap(),
-                        );
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            if theme::small_button(ui, t!("Gegevens vernieuwen", "Refresh data", "Verileri güncelle"), !busy).clicked() {
-                                *trigger_refresh = true;
+                    }
+                    ui.add_space(10.0);
+
+                    // köprü kartı geniş (klasör, durum): tam genişlikte üstte, kalan adımlar sütunlarda
+                    let mut rest: Vec<(u8, SetupStep)> = Vec::new();
+                    for (i, st) in steps.iter().enumerate() {
+                        let n = (i + 1) as u8;
+                        if *st == SetupStep::Bridge {
+                            self.render_bridge_card(ui, Some(n));
+                            ui.add_space(8.0);
+                        } else {
+                            rest.push((n, *st));
+                        }
+                    }
+                    if ui.available_width() >= 900.0 && !rest.is_empty() {
+                        ui.columns(rest.len(), |cols| {
+                            for (col, (n, st)) in cols.iter_mut().zip(rest.iter()) {
+                                draw_step(col, *n, *st, &mut trigger_start, &mut trigger_reconnect, &mut trigger_refresh);
                             }
                         });
-                    },
-                );
-            };
-            if cfg!(windows) {
-                self.render_bridge_card(ui, Some(1));
-                ui.add_space(8.0);
-            }
-            if ui.available_width() >= 900.0 {
-                ui.columns(3, |cols| {
-                    draw_step1(&mut cols[0], &mut trigger_start, &mut trigger_reconnect);
-                    draw_step2(&mut cols[1]);
-                    draw_step3(&mut cols[2], &mut trigger_refresh);
+                    } else {
+                        for (i, (n, st)) in rest.iter().enumerate() {
+                            if i > 0 {
+                                ui.add_space(8.0);
+                            }
+                            draw_step(ui, *n, *st, &mut trigger_start, &mut trigger_reconnect, &mut trigger_refresh);
+                        }
+                    }
+                    ui.add_space(6.0);
+                    ui.label(theme::faint(t!(
+                        "Alleen training: de app past uitsluitend het trainingsschema aan, zonder cheats.",
+                        "Training-only: only training schedules and options are written, zero memory cheats.",
+                        "Yalnızca antrenman: editör veya hile içermez, yalnızca antrenman ayarlarını yazar."
+                    )));
                 });
-            } else {
-                draw_step1(ui, &mut trigger_start, &mut trigger_reconnect);
-                ui.add_space(8.0);
-                draw_step2(ui);
-                ui.add_space(8.0);
-                draw_step3(ui, &mut trigger_refresh);
-            }
-            ui.add_space(6.0);
-            ui.label(theme::faint(t!(
-                "Alleen training: de app past uitsluitend het trainingsschema aan, zonder cheats.",
-                "Training-only: only training schedules and options are written, zero memory cheats.",
-                "Yalnızca antrenman: editör veya hile içermez, yalnızca antrenman ayarlarını yazar."
-            )));
-        });
+            })
+            .response;
+        if std::mem::take(&mut self.setup_scroll) {
+            resp.scroll_to_me(Some(egui::Align::TOP));
+        }
+        // "Nasıl bağlanırım?" sonrası kısa vurgu: kenarlık parlar ve söner
+        if let Some(t) = flash {
+            let a = (1.0 - t / 1.6).clamp(0.0, 1.0);
+            let pulse = 0.55 + 0.45 * (t * 7.0).cos().abs();
+            ui.painter().rect_stroke(
+                resp.rect.expand(3.0),
+                CornerRadius::same(14),
+                Stroke::new(2.0_f32, theme::ACCENT_HI.gamma_multiply(a * pulse)),
+                egui::StrokeKind::Outside,
+            );
+            ctx.request_repaint();
+        }
         ui.add_space(12.0);
 
         if trigger_start {
@@ -1554,7 +1694,7 @@ impl App {
 
         let Ok(text) = std::fs::read_to_string(bepinex_dump_file()) else {
             if explicit {
-                self.set_status(
+                self.set_read_status(
                     t!(
                         "Geen gegevens van spelmodule gevonden. Open in FM27 eenmaal Tactical Effectiveness.",
                         "No game plugin data found. Open Tactical Effectiveness once in FM27.",
@@ -1638,16 +1778,13 @@ impl App {
         let Some((mut next, _, dump_complete)) = read_bepinex_dump_for(&squad_rids) else {
             if explicit {
                 if self.page == Page::Individual && self.individual.session_ready {
-                    self.set_status(
-                        t!(
-                            "Individuele trainingsgegevens bijgewerkt vanuit de spelmodule.",
-                            "Updated individual training data from the game plugin.",
-                            "Bireysel antrenman verileri oyun eklentisinden güncellendi."
-                        ),
-                        false,
-                    );
+                    self.notify(t!(
+                        "Individuele trainingsgegevens bijgewerkt vanuit de spelmodule.",
+                        "Updated individual training data from the game plugin.",
+                        "Bireysel antrenman verileri oyun eklentisinden güncellendi."
+                    ));
                 } else {
-                    self.set_status(
+                    self.set_read_status(
                         t!(
                             "Geen teamanalysegegevens gevonden. Open in FM27 eenmaal Tactical Effectiveness.",
                             "No team analysis data found. Open Tactical Effectiveness once in FM27.",
@@ -1680,14 +1817,11 @@ impl App {
             self.year.clear();
         }
         if explicit || changed {
-            self.set_status(
-                t!(
-                    "Alle 17 factoren exact uit de spelmodule gelezen.",
-                    "Read all 17 exact factors from game plugin.",
-                    "17 faktör ve 4 bileşen oyun eklentisi üzerinden kesin değerlerle okundu."
-                ),
-                false,
-            );
+            self.notify_read(t!(
+                "Alle 17 factoren exact uit de spelmodule gelezen.",
+                "Read all 17 exact factors from game plugin.",
+                "17 faktör ve 4 bileşen oyun eklentisi üzerinden kesin değerlerle okundu."
+            ));
         }
     }
 
@@ -2192,11 +2326,15 @@ impl App {
                                 .size(12.0)
                                 .color(theme::WARNING),
                         )
-                        .on_hover_text(t!(
-                            "Deze FM-versie staat niet in de lijst van gemeten versies. De training wordt alleen geschreven als de opbouw van de kalender en de oude waarde van elke dag kloppen; anders wordt niets veranderd.",
-                            "This FM build is not in the list of measured builds. Training is only written when the calendar structure and the old value of every day check out; otherwise nothing is changed.",
-                            "Bu FM sürümü ölçülmüş sürümler listesinde yok. Antrenman yalnızca takvim yapısı ve her günün eski değeri doğrulanırsa yazılır; aksi halde hiçbir şey değiştirilmez."
-                        ));
+                        .on_hover_text(if self.live.allow_untested {
+                            t!("Niet-geteste FM-versie: aanpassen toegestaan.", "Untested FM build: changes allowed.")
+                        } else {
+                            t!(
+                                "Deze FM-versie staat niet in de lijst van gemeten versies: de app leest en plant alleen. Er wordt niets in FM geschreven tot je het toestaat in Instellingen → FM-verbinding.",
+                                "This FM build is not in the list of measured builds: the app only reads and plans. Nothing is written to FM until you allow it in Settings → FM connection.",
+                                "Bu FM sürümü ölçülmüş sürümler listesinde yok: uygulama yalnızca okur ve plan yapar. Ayarlar → FM bağlantısı'ndan izin verene kadar FM'ye hiçbir şey yazılmaz."
+                            )
+                        });
                     }
 
                     ui.add_space(6.0);
@@ -2577,7 +2715,7 @@ impl App {
         match res {
             Ok(p) => {
                 open_path(&p);
-                self.set_status(t!(format!("Opgeslagen: {}", p.display()), format!("Saved: {}", p.display())), false);
+                self.notify(t!(format!("Opgeslagen: {}", p.display()), format!("Saved: {}", p.display())));
             }
             Err(e) => self.set_status(format!("{e:#}"), true),
         }
@@ -3096,18 +3234,19 @@ impl App {
             // ---- Planlayıcı
             section_heading(ui, SettingsSection::Planner, t!("Planner", "Planner", "Planlayıcı"), &mut app.settings_scroll_to, false);
             use planner::Load;
-            let rest_help = match app.settings.planner.load {
-                Load::Light => t!(
+            // "Dengeli" için açıklama satırı yok (bilgi vermiyordu); diğerleri ⓘ ipucunda
+            let rest_tip = match app.settings.planner.load {
+                Load::Light => Some(t!(
                     "Elke trainingsdag en de dag voor een wedstrijd eindigt met Rest.",
                     "Every training day and the day before a match ends with Rest."
-                ),
-                Load::Balanced => t!("Het gewone plan.", "The regular plan."),
-                Load::Intense => t!(
+                )),
+                Load::Balanced => None,
+                Load::Intense => Some(t!(
                     "De dag na een wedstrijd krijgt na Recovery ook een tactische sessie.",
                     "The day after a match gets a tactical session after Recovery."
-                ),
+                )),
             };
-            theme::setting_row(ui, t!("Rust", "Rest", "Dinlenme"), Some(rest_help), |ui| {
+            theme::setting_row_tip(ui, t!("Rust", "Rest", "Dinlenme"), None, rest_tip, true, |ui| {
                 *dirty |= theme::segmented(
                     ui,
                     "planner_load",
@@ -3120,14 +3259,16 @@ impl App {
                 );
             });
 
-            theme::setting_row(
+            theme::setting_row_tip(
                 ui,
                 t!(
                     "Voorbereiding & conditiekamp",
                     "Pre-season & fitness camp",
                     "Sezon öncesi ve kondisyon kampı"
                 ),
+                None,
                 Some(app.settings.planner.preseason_intensity.description()),
+                true,
                 |ui| {
                     use planner::PreSeasonIntensity;
                     if theme::segmented(
@@ -3203,14 +3344,16 @@ impl App {
                     (IntensityProfile::Balanced, IntensityProfile::Balanced.label()),
                     (IntensityProfile::Development, IntensityProfile::Development.label()),
                 ];
-                theme::setting_row(
+                theme::setting_row_tip(
                     ui,
                     t!(
                         "Individuele trainingsfocus (Eerste elftal)",
                         "Individual focus (First Team)",
                         "Bireysel antrenman odağı (A Takım)"
                     ),
+                    None,
                     Some(app.settings.intensity_profile.description()),
+                    true,
                     |ui| {
                         if theme::segmented(ui, "settings_ft_profile", &mut app.settings.intensity_profile, &prof_opts) {
                             app.individual.first_team_profile = app.settings.intensity_profile;
@@ -3223,14 +3366,16 @@ impl App {
                         }
                     },
                 );
-                theme::setting_row(
+                theme::setting_row_tip(
                     ui,
                     t!(
                         "Individuele trainingsfocus (Jeugdteams)",
                         "Individual focus (Youth teams)",
                         "Bireysel antrenman odağı (Alt yaş takımları)"
                     ),
+                    None,
                     Some(app.settings.youth_intensity_profile.description()),
+                    true,
                     |ui| {
                         if theme::segmented(ui, "settings_youth_profile", &mut app.settings.youth_intensity_profile, &prof_opts) {
                             let youth = app.settings.youth_intensity_profile;
@@ -3394,14 +3539,14 @@ impl App {
                                 "Test edilmemiş FM sürümünde yazmaya izin ver"
                             ),
                             Some(t!(
-                                "Maak eerst een backup van je save. Geldt alleen voor deze sessie.",
-                                "Back up your save first. Applies to this session only.",
-                                "Önce kayıt yedeği alın. Yalnızca bu oturum için geçerli."
+                                "Maak eerst een backup van je save",
+                                "Back up your save first",
+                                "Önce kaydı yedekleyin"
                             )),
                             Some(t!(
-                                "Op een FM-versie die de app niet kent (na een FM-update, of bijvoorbeeld Epic) schrijft hij de training pas nadat de opbouw van de kalender en de oude waarde van elke dag zijn gecontroleerd; mislukt een stap, dan wordt alles teruggezet. Zet dit alleen aan als de app meldt dat de kalender niet gecontroleerd kon worden. Maak eerst een backup van je save.",
-                                "On an FM build the app does not know (after an FM update, or Epic for example) it writes training only after checking the calendar structure and the old value of every day; if a step fails, everything is rolled back. Turn this on only if the app reports that the calendar could not be checked. Back up your save first.",
-                                "Uygulamanın tanımadığı bir FM sürümünde (FM güncellemesinden sonra ya da örneğin Epic'te) antrenman ancak takvim yapısı ve her günün eski değeri doğrulandıktan sonra yazılır; bir adım başarısız olursa her şey geri alınır. Bunu yalnızca uygulama takvimin doğrulanamadığını bildirirse açın. Önce kayıt yedeği alın."
+                                "Op een FM-versie die de app niet kent (bijvoorbeeld na een FM-update) leest en plant hij alleen: er wordt niets in FM geschreven tot dit aan staat. Daarna wordt elke week pas geschreven na controle van de kalenderopbouw en de oude waarde van elke dag; mislukt een week, dan wordt die teruggezet en stopt het schrijven, eerder geschreven weken blijven staan. Blijft aan tot je het uitzet. Maak eerst een backup van je save.",
+                                "On an FM build the app does not know (after an FM update, for example) it only reads and plans: nothing is written to FM until this is on. Once on, each week is written only after checking the calendar structure and the old value of every day; a failed week is rolled back and writing stops there, weeks already written stay. Stays on until you turn it off. Back up your save first.",
+                                "Uygulamanın tanımadığı bir FM sürümünde (örneğin bir FM güncellemesinden sonra) yalnızca okuma ve planlama yapılır: bu seçenek açılana kadar FM'ye hiçbir şey yazılmaz. Açıkken her hafta, takvim yapısı ve her günün eski değeri doğrulandıktan sonra yazılır; başarısız olan hafta geri alınır ve yazma orada durur, önceki haftalar yazılı kalır. Siz kapatana kadar açık kalır. Önce kayıt yedeği alın."
                             )),
                             false,
                             |ui| {
@@ -3425,9 +3570,9 @@ impl App {
                                 (
                                     theme::WARNING,
                                     t!(
-                                        "Niet-geteste FM-versie: de kalender wordt bij elke schrijfactie gecontroleerd.",
-                                        "Untested FM build: the calendar is checked on every write.",
-                                        "Test edilmemiş FM sürümü: takvim her yazmada doğrulanıyor."
+                                        "Niet-geteste FM-versie: alleen lezen en plannen; er wordt niets geschreven tot dit aan staat.",
+                                        "Untested FM build: read and plan only; nothing is written until this is on.",
+                                        "Test edilmemiş FM sürümü: yalnızca okuma ve planlama; bu seçenek açılana kadar hiçbir şey yazılmaz."
                                     ),
                                 )
                             };
@@ -3667,7 +3812,7 @@ impl App {
                 if theme::support_button(
                     ui,
                     icon::COFFEE,
-                    t!("Koop een koffie · Buy Me a Coffee", "Buy Me a Coffee · Support", "Kahve ısmarla · Buy Me a Coffee"),
+                    t!("Trakteer op koffie", "Buy me a coffee", "Kahve ısmarla"),
                     false,
                 )
                 .clicked()
@@ -3939,6 +4084,30 @@ impl eframe::App for App {
                 self.individual.maybe_auto_apply(&self.live);
             }
         }
+        // başarı mesajları (oyuncular sayfası, antrenman yazma) bildirim olur; hatalar şeritte kalır
+        for m in std::mem::take(&mut self.individual.toasts) {
+            self.toasts.push(m);
+        }
+        // antrenman işi bitene kadar mesaj ilerlemedir ve Takvim'de şeritte kalır; bitince başarı bildirim olur
+        if !self.live.training_busy() && !self.live.train_error && !self.live.train_status.is_empty() {
+            let m = std::mem::take(&mut self.live.train_status);
+            self.toasts.push(m);
+        }
+        // "Nasıl bağlanırım?" ile açılan kart, veriler gelince kapanır (bilerek açılmadıysa)
+        let has_data_now = self.has_data();
+        if has_data_now && !self.prev_has_data && !self.setup_forced {
+            self.show_setup = false;
+        }
+        self.prev_has_data = has_data_now;
+        // ilerleme mesajı: okuma bittiyse (yeni değer gelmese de) kaldır
+        if self.status_progress.is_some_and(|t| t.elapsed().as_secs() >= 2)
+            && self.analysis_rx.is_none()
+            && !self.individual.read_pending()
+            && !self.live.busy()
+        {
+            self.status.clear();
+            self.status_progress = None;
+        }
         let auto_active = self.live.connected && (self.settings.auto_training || self.individual.auto_apply_intensity);
         let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
         if minimized && std::env::var_os("FM27_SNAPSHOT").is_none() {
@@ -3953,15 +4122,14 @@ impl eframe::App for App {
         self.apply_ui_scale(ctx);
         self.topbar(ctx);
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(theme::BG).inner_margin(Margin { left: 28, right: 28, top: 20, bottom: 18 }))
+            // sağda kaydırma çubuğu için ayrı bir şerit: içerik yine 28 px içeride biter, yüzen çubuk
+            // şeridin/kartların üstüne binmez; genişlik her sayfada aynı
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin { left: 28, right: 16, top: 20, bottom: 18 }))
             .show(ctx, |ui| {
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    let max_w = if self.page == Page::Settings {
-                        theme::SETTINGS_MAX + 200.0
-                    } else {
-                        theme::CONTENT_MAX
-                    };
-                    theme::centered_column(ui, max_w, |ui| {
+                    // tüm sayfalar aynı genişlik: şerit ve başlık sayfa değişince kaymasın (Ayarlar'ın
+                    // menü + form sütunu kendi içinde SETTINGS_MAX ile sınırlı)
+                    theme::centered_column_gutter(ui, theme::CONTENT_MAX, 12.0, |ui| {
                         // pagina komt zacht binnen: kort vervagen en een paar pixels omhoog schuiven
                         let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
                         if self.shown_page != Some(self.page) {
@@ -3972,9 +4140,6 @@ impl eframe::App for App {
                         ui.set_opacity(0.25 + 0.75 * t);
                         ui.add_space(8.0 * (1.0 - t));
                         self.render_global_strip(ui);
-                        if self.show_setup {
-                            self.render_setup_flow(ui, ctx);
-                        }
                         self.render_update_banner(ui, ctx);
                         // Taktik sayfası A takımın taktiğini okur: takım (alt yaş) seçimi orada anlamsız
                         if !matches!(self.page, Page::Settings | Page::Tactics) {
@@ -3986,6 +4151,10 @@ impl eframe::App for App {
                                 let diff = self.history.previous_diff(&hkey, &self.eff);
                                 let hhmm = self.last_read_hhmm().map(str::to_string);
                                 let has_data = self.has_data();
+                                // veri varken istenen kart en üstte (eski kurulum akışının yeri)
+                                if has_data && self.show_setup {
+                                    self.render_start_card(ui, ctx);
+                                }
                                 let (msg, err) = (self.status.clone(), self.status_error);
                                 let act = crate::home::render(
                                     ui,
@@ -4002,16 +4171,14 @@ impl eframe::App for App {
                                 if act.refresh_data {
                                     self.refresh_data_auto(ctx);
                                 }
-                                if act.start_fm {
-                                    self.live.start_fm(ctx);
-                                }
-                                if act.reconnect {
-                                    self.live.refresh(ctx, t!("verbinden", "connect"), None);
+                                // tek kurulum akışı: veri yokken başlığın altında
+                                if !has_data {
+                                    self.render_start_card(ui, ctx);
                                 }
                                 if act.apply_plan {
                                     self.live.training(ctx, &self.eff, &self.settings.planner, true, false);
                                 }
-                                if let Some(batch) = act.apply_attention {
+                                if let Some(batch) = act.apply_attention.filter(|_| !individual::writes_locked(&self.live)) {
                                     let mgr_id = self
                                         .live
                                         .club
@@ -4024,14 +4191,11 @@ impl eframe::App for App {
                                             for (rid, lvl) in &batch {
                                                 self.individual.current_intensities.insert(*rid, *lvl);
                                             }
-                                            self.set_status(
-                                                t!(
-                                                    format!("Opdracht voor {n} spelers verstuurd naar FM27…"),
-                                                    format!("Sent intensity command for {n} players to FM27…"),
-                                                    format!("{n} oyuncu için yoğunluk komutu FM27'ye gönderildi…")
-                                                ),
-                                                false,
-                                            );
+                                            self.notify(t!(
+                                                format!("Opdracht voor {n} spelers verstuurd naar FM27…"),
+                                                format!("Sent intensity command for {n} players to FM27…"),
+                                                format!("{n} oyuncu için yoğunluk komutu FM27'ye gönderildi…")
+                                            ));
                                         }
                                         Err(e) => self.set_status(e, true),
                                     }
@@ -4077,6 +4241,7 @@ impl eframe::App for App {
                 });
             });
         self.render_camp_modal(ctx);
+        self.toasts.show(ctx);
         let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
         if minimized {
             let wait = if auto_active {
@@ -4383,6 +4548,18 @@ fn weekday_combo(ui: &mut Ui, id: &str, day: &mut Weekday) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_success_clears_only_read_errors() {
+        // tam okuma: okuma kaynaklı hata ("veri bulunamadı") ve ilerleme mesajı kalkar
+        assert!(status_cleared_by_success(false, true, true));
+        assert!(status_cleared_by_success(true, false, true));
+        // ilgisiz kalıcı mesaj (kurulum hatası, "FM açık" uyarısı) kalır
+        assert!(!status_cleared_by_success(false, false, true));
+        // okuma olmayan bir başarı (dışa aktarma) okuma hatasını silmez
+        assert!(!status_cleared_by_success(false, true, false));
+        assert!(status_cleared_by_success(true, false, false));
+    }
 
     #[test]
     fn settings_bridge_fields_default() {

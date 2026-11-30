@@ -12,7 +12,7 @@ pwsh tools/build-bridge.ps1 -FM27Dir "PATH_TO_FM27"
 git add bridge/dist
 ```
 
-`cargo test` (and CI) fails with "bridge kaynağı değişti" if `bridge/*.cs` / `*.csproj` changed without this step.
+The test `bridge_dist_matches_source` (`app/src/bridge_install.rs`) fails in `cargo test` and CI if `bridge/*.cs` / `*.csproj` changed without this step, so rebuild and commit `bridge/dist/` **before tagging**. If `bridge/` did not change, skip this step. The DLL is never uploaded to the release by hand.
 
 ## 2. Bump the version, tag and push
 

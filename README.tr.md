@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img alt="Sürüm" src="https://img.shields.io/badge/sürüm-v1.5.1-10b981">
+  <img alt="Sürüm" src="https://img.shields.io/github/v/release/cilek14/fm27-trainer?color=10b981">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-13%2B%20Universal-111111?logo=apple">
   <img alt="Lisans" src="https://img.shields.io/badge/lisans-GPL--3.0-blue">
@@ -114,12 +114,12 @@ Oluşturulan haftalık programı tek tıkla FM27 takvimine yazın ve **Otomatik 
 
 | Platform / Mağaza | Veri okuma | Antrenman yazma | Notlar |
 |---|---|---|---|
-| **Steam (Windows)** | Test edildi | Test edildi | Doğrulanmış bellek ofsetleri (`agent/src/game.rs`); yeni FM yaması gelirse salt-okunura geçer |
-| **Game Pass / Xbox uygulaması (Windows)** | Test edildi | Test edilmedi (varsayılan salt-okunur) | Okuma doğrulandı; yazma canlı olarak test edilmedi |
+| **Steam (Windows)** | Test edildi | Test edildi | Test edilen sürümler: `26340721`, `26385295`, `26577676`, `26797085` (`agent/src/game.rs`, `writes_tested: true`); bilinmeyen sürümler izin verilene kadar salt-okunur |
+| **Game Pass / Xbox uygulaması (Windows)** | Test edildi | Açık (canlı test edilmedi) | Okuma doğrulandı. Yazma açık (konumlar FMLibreEditor'dan, bizim tarafımızdan canlı test edilmedi) |
 | **Steam (macOS Apple Silicon)** | Test edildi | Test edildi | `26340721`, `26577676`, `26620374` sürümlerinde doğrulandı (`26385295` salt-okunur) |
 | **Steam (macOS Intel)** | Test edilmedi | Test edilmedi (varsayılan salt-okunur) | Tüm Intel sürümleri `writes_tested: false` olarak işaretlidir |
 
-FM27 yeni bir güncelleme aldığında ve uygulama bellek yapısını doğrulayamadığında, kaydınıza yanlış veri yazmamak için otomatik olarak **salt-okunur moda** geçer. Kulüp adı ve kadronun uygulamada doğru göründüğünü kontrol ettikten sonra **`Ayarlar → FM bağlantısı`** bölümündeki **`Test edilmemiş FM sürümünde yazmaya izin ver`** seçeneğini yalnızca o oturum için açabilirsiniz (önce kayıt yedeği almanız önerilir).
+FM27 yeni bir yama aldığında sürüm ölçülmüş sürümler listesinden çıkar. Test edilmemiş böyle bir FM sürümünde uygulama verileri okur ve plan üretir, ancak FM'ye hiçbir şey yazmaz: takvim yazma, otomatik koruma ve bireysel yoğunluk, **`Ayarlar → FM bağlantısı`** altındaki **`Test edilmemiş FM sürümünde yazmaya izin ver`** seçeneğini açana kadar kapalı kalır (Takvim sayfasında *Test edilmemiş FM sürümü* görünür; seçenek siz kapatana kadar açık kalır, önce kayıt yedeği alın). Açıkken uygulama, takvim yapısını ve değiştirdiği her günün eski değerini doğruladıktan sonra yazar. Takvim hafta hafta yazılır: başarısız olan hafta geri alınır ve yazma orada durur, önceki haftalar yazılı kalır.
 
 ---
 
@@ -188,7 +188,7 @@ Asıl mevkisi dışında rotasyonda kullanılan çok yönlü oyuncular, kendi ö
 <details>
 <summary><strong>FM27'ye güncelleme gelirse ne olur?</strong></summary>
 
-Güvenlik kontrolü tarih veya takvim yapısını doğrulayamazsa uygulama bellek yazmayı kendiliğinden durdurur ve yalnızca okuma modunda çalışır.
+Yeni FM sürümü ölçülmüş sürümler listesinde olmadığından uygulama onu test edilmemiş sayar: verileri okur ve plan üretir, ancak **Ayarlar → FM bağlantısı** altındaki **Test edilmemiş FM sürümünde yazmaya izin ver** açılana kadar FM'ye hiçbir şey yazmaz (takvim, otomatik koruma, bireysel yoğunluk). Bu kilit yalnızca bir kontrol başarısız olduğunda değil, tanınmayan her sürümde geçerlidir. Seçenek açıkken de her yazma önce doğrulanır.
 
 </details>
 

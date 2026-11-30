@@ -533,6 +533,8 @@ pub struct IndividualState {
     pub last_read_result_utc: String,
     pub status: String,
     pub status_error: bool,
+    /// başarı mesajları: uygulama bunları 4 sn'lik bildirim olarak gösterir (`status` hatalar/uyarılar için)
+    pub toasts: Vec<String>,
     pub tactics_requested: bool,
 }
 
@@ -572,6 +574,7 @@ impl Default for IndividualState {
             last_read_result_utc: String::new(),
             status: String::new(),
             status_error: false,
+            toasts: Vec::new(),
             tactics_requested: false,
         }
     }
@@ -1518,6 +1521,19 @@ pub fn build_focus_recommendations(live: &LiveState) -> Vec<FocusRecommendation>
     out
 }
 
+/// Test edilmemiş FM sürümü: yazma izni verilene kadar bireysel antrenman da yazılmaz (elle ya da otomatik).
+pub fn writes_locked(live: &LiveState) -> bool {
+    live.untested_build && !live.allow_untested
+}
+
+/// Kilitliyken düğmelerin ipucu ve uyarı metni.
+pub fn writes_locked_text() -> &'static str {
+    t!(
+        "Deze FM-versie is nog niet geverifieerd met FM27 Trainer: alleen lezen. Controleer of club en selectie kloppen met FM; aanpassen kun je toestaan in Instellingen.",
+        "This FM build has not been verified with FM27 Trainer yet: read-only. Check that club and squad match FM; you can allow changes in Settings."
+    )
+}
+
 pub fn write_intensity_command(manager_runtime_id: u32, items: &[(u32, IntensityLevel)]) -> Result<usize, String> {
     let valid: Vec<Value> = items
         .iter()
@@ -2143,12 +2159,11 @@ impl IndividualState {
             .map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).collect())
             .unwrap_or_default();
         if errors.is_empty() {
-            self.status = t!(
+            self.notify(t!(
                 format!("Individuele training bijgewerkt voor {applied} spelers in FM27."),
                 format!("Updated individual training for {applied} players in FM27."),
                 format!("{applied} işlem FM27'de başarıyla uygulandı.")
-            );
-            self.status_error = false;
+            ));
         } else {
             self.status = format!(
                 "{} ({applied} ok, {} err: {})",
@@ -2158,6 +2173,15 @@ impl IndividualState {
             );
             self.status_error = applied == 0;
         }
+    }
+
+    /// Başarı mesajı: bildirim kuyruğuna ekler.
+    pub fn notify(&mut self, msg: String) {
+        // kalıcı hata yerinde kalır; daha eski bir bilgi/uyarı yeni sonuçla geçersizleşir
+        if !self.status_error {
+            self.status.clear();
+        }
+        self.toasts.push(msg);
     }
 
     pub fn profile_for_slot(&self, slot: Option<usize>) -> IntensityProfile {
@@ -2287,7 +2311,7 @@ impl IndividualState {
             return;
         }
         // ungeteste build: alleen lezen totdat de gebruiker 'Aanpassen op niet-geteste FM-versie' inschakelt
-        if live.untested_build && !live.allow_untested {
+        if writes_locked(live) {
             return;
         }
         if self.last_auto_apply.is_some_and(|t| t.elapsed().as_secs() < 8) {
@@ -2512,12 +2536,17 @@ pub fn render_page(
                     format!("Apply suggestions to selected ({selected_count})"),
                     format!("Seçilenlere önerileri uygula ({selected_count})")
                 );
-                if theme::primary_button(ui, icon::LIGHTNING, &apply_lbl, selected_count > 0)
-                    .on_disabled_hover_text(t!(
-                        "Selecteer minstens één speler met een beschikbare suggestie",
-                        "Select at least one player with an applicable suggestion",
-                        "Uygulanabilir önerisi olan en az bir oyuncu seçin"
-                    ))
+                let locked = writes_locked(live);
+                if theme::primary_button(ui, icon::LIGHTNING, &apply_lbl, selected_count > 0 && !locked)
+                    .on_disabled_hover_text(if locked {
+                        writes_locked_text()
+                    } else {
+                        t!(
+                            "Selecteer minstens één speler met een beschikbare suggestie",
+                            "Select at least one player with an applicable suggestion",
+                            "Uygulanabilir önerisi olan en az bir oyuncu seçin"
+                        )
+                    })
                     .clicked()
                 {
                     apply_selected = true;
@@ -2857,7 +2886,7 @@ pub fn render_page(
         }
     });
 
-    if apply_selected {
+    if apply_selected && !writes_locked(live) {
         let mut int_batch: Vec<(u32, IntensityLevel)> = Vec::new();
         let mut foc_batch: Vec<(u32, i32, String)> = Vec::new();
         let mut foc_applied: Vec<(u32, AdditionalFocus)> = Vec::new();
@@ -2890,12 +2919,11 @@ pub fn render_page(
                 for (uid, fc) in &foc_applied {
                     state.applied_focuses.insert(*uid, *fc);
                 }
-                state.status = t!(
+                state.notify(t!(
                     format!("Aanbevelingen voor {n} acties verstuurd naar FM27…"),
                     format!("Sent recommendations for {n} actions to FM27…"),
                     format!("Seçili oyuncular için {n} öneri FM27'ye gönderildi…")
-                );
-                state.status_error = false;
+                ));
             }
             Err(e) => {
                 state.status = e;
@@ -3107,7 +3135,9 @@ fn render_tactic_role_card(
             });
 
         ui.add_space(10.0);
+        let roles_locked = writes_locked(live);
         let can_write_roles = live.connected
+            && !roles_locked
             && selected_count > 0
             && (!writable_pos.is_empty() || !writable_oop.is_empty())
             && (state.role_apply_ip || state.role_apply_oop);
@@ -3119,7 +3149,7 @@ fn render_tactic_role_card(
                 format!("Onaylanan: {selected_count} / {} oyuncu", proposals.len())
             )));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::button(
+                let resp = theme::button(
                     ui,
                     icon::CHECK_CIRCLE,
                     t!(
@@ -3128,20 +3158,19 @@ fn render_tactic_role_card(
                         "Onayla ve FM27'ye Yaz"
                     ),
                     can_write_roles,
-                )
-                .clicked()
-                {
+                );
+                let resp = if roles_locked { resp.on_disabled_hover_text(writes_locked_text()) } else { resp };
+                if resp.clicked() && !roles_locked {
                     match write_role_training_command(mgr_id, &writable_pos, &writable_oop) {
                         Ok(n) => {
                             for (uid, ipb, oopb) in pending_records {
                                 state.applied_roles.insert(uid, (ipb, oopb));
                             }
-                            state.status = t!(
+                            state.notify(t!(
                                 format!("Goedgekeurde tactiekrollen ({n} acties) naar FM27 gestuurd…"),
                                 format!("Sent approved tactic role training ({n} actions) to FM27…"),
                                 format!("Onaylanan taktik rolleri ({n} işlem) FM27'ye gönderildi…")
-                            );
-                            state.status_error = false;
+                            ));
                         }
                         Err(e) => {
                             state.status = e;

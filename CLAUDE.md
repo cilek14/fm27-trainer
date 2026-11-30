@@ -51,7 +51,7 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
   FM27_SNAPSHOT=<png>`. `FM27_SNAPSHOT` açıkken uygulama FM'ye hiçbir şey yazmaz. Demo verisi:
   `FM27_DEMO_TEAMS`, `FM27_TEAMS_JSON`, `FM27_TACTICS_JSON`.
 - Sürüm: `docs/RELEASING.md` (sürümü `app/` ve `agent/` Cargo.toml'da artır, `v*` etiketi → GitHub Actions
-  Windows zip + macOS DMG + SHA256SUMS; köprü DLL'i elle yüklenir). Etiket/release yalnızca kullanıcı isterse.
+  Windows zip + macOS DMG + SHA256SUMS; köprü DLL'i release'e elle yüklenmez: exe'ye gömülüdür (`app/src/bridge_install.rs`, `bridge/dist/`); `bridge/` değişirse `pwsh tools/build-bridge.ps1` ile yeniden derle ve etiketten önce commit'le). Etiket/release yalnızca kullanıcı isterse.
 
 ## Fork ölçümleri
 

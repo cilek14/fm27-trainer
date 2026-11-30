@@ -21,8 +21,31 @@ pub struct HomeActions {
     pub refresh_data: bool,
     pub apply_plan: bool,
     pub apply_attention: Option<Vec<(u32, IntensityLevel)>>,
-    pub start_fm: bool,
-    pub reconnect: bool,
+}
+
+/// "Başlayalım" kartının adımları (Ana ekran; diğer sayfalardaki "Nasıl bağlanırım?" de buraya getirir).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupStep {
+    /// oyun eklentisi (köprü) kurulumu: yalnızca Windows
+    Bridge,
+    StartFm,
+    LoadSave,
+    /// eklenti yok: veriler ekrandan okunur, Taktiksel Verimlilik ekranı açık olmalı
+    OpenScreen,
+    /// eklenti var: veriler ekran açmadan okunur
+    Refresh,
+}
+
+/// Gösterilecek adımlar, sırasıyla. Numara = sıra + 1: gizlenen bir adım numara atlatmaz.
+pub fn setup_steps(bridge_step: bool, plugin: bool) -> Vec<SetupStep> {
+    let mut v = Vec::with_capacity(4);
+    if bridge_step {
+        v.push(SetupStep::Bridge);
+    }
+    v.push(SetupStep::StartFm);
+    v.push(SetupStep::LoadSave);
+    v.push(if plugin { SetupStep::Refresh } else { SetupStep::OpenScreen });
+    v
 }
 
 pub struct HomeDay {
@@ -301,8 +324,6 @@ pub fn render(
         refresh_data: false,
         apply_plan: false,
         apply_attention: None,
-        start_fm: false,
-        reconnect: false,
     };
 
     let week = build_week_summary(eff, has_data, planner_settings, live);
@@ -435,129 +456,8 @@ pub fn render(
         ui.add_space(12.0);
     }
 
+    // veri yokken "Başlayalım" kartını uygulama çizer (`App::render_start_card`): tek kurulum akışı
     if !has_data {
-        let step1_done = live.connected;
-        let step2_done = live.connected && live.club.is_some();
-        let step3_done = has_data;
-        let windows = cfg!(windows);
-        let live_supported = crate::agent::LIVE_SUPPORTED;
-
-        theme::card_accent(ui, theme::ACCENT, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(theme::ic(icon::SPARKLE).color(theme::ACCENT_HI).size(18.0));
-                ui.label(theme::h2(t!("Laten we beginnen", "Let's get started", "Başlayalım")));
-            });
-            ui.add_space(4.0);
-            ui.add(
-                egui::Label::new(theme::dim(t!(
-                    "Volg deze 3 stappen om echte FM27-data in te laden en je eerste trainingsweek op maat te plannen.",
-                    "Complete these 3 steps to load your real FM27 data and generate your first tailored weekly plan.",
-                    "Gerçek FM27 verilerinizi okumak ve takımınıza özel haftalık planı oluşturmak için şu 3 adımı izleyin."
-                )))
-                .wrap(),
-            );
-            ui.add_space(10.0);
-
-            let draw_step1 = |ui: &mut Ui, acts: &mut HomeActions| {
-                theme::step_card_status(
-                    ui,
-                    1,
-                    step1_done,
-                    icon::PLAY,
-                    t!("Start FM27", "Start FM27", "FM27'yi başlat"),
-                    |ui| {
-                        ui.add(
-                            egui::Label::new(theme::dim(if windows {
-                                t!(
-                                    "Start FM27 via Steam, Game Pass of Epic.",
-                                    "Launch FM27 via Steam, Game Pass or Epic.",
-                                    "FM27'yi Steam, Game Pass veya Epic üzerinden başlat."
-                                )
-                            } else {
-                                t!(
-                                    "Start FM27 met de module via Steam.",
-                                    "Launch FM27 with the module via Steam.",
-                                    "Steam açıkken FM27'yi modül ile başlat."
-                                )
-                            }))
-                            .wrap(),
-                        );
-                        if !step1_done && live_supported {
-                            ui.add_space(6.0);
-                            ui.horizontal_wrapped(|ui| {
-                                let start_lbl = if windows {
-                                    t!("Start FM27", "Start FM27", "FM27'yi başlat")
-                                } else {
-                                    t!("Start FM met module", "Start FM with module", "FM27'yi modülle başlat")
-                                };
-                                if theme::small_button(ui, start_lbl, true).clicked() {
-                                    acts.start_fm = true;
-                                }
-                                if theme::small_button(ui, t!("Opnieuw verbinden", "Reconnect", "Yeniden bağlan"), true).clicked() {
-                                    acts.reconnect = true;
-                                }
-                            });
-                        }
-                    },
-                );
-            };
-            let draw_step2 = |ui: &mut Ui| {
-                theme::step_card_status(
-                    ui,
-                    2,
-                    step2_done,
-                    icon::FOLDER_OPEN,
-                    t!("Laad je save", "Load your save", "Kariyerini yükle"),
-                    |ui| {
-                        ui.add(
-                            egui::Label::new(theme::dim(t!(
-                                "Laad je carrière; de app verbindt vanzelf.",
-                                "Load your save; the app connects automatically.",
-                                "Kariyerini yükle; uygulama oyuna otomatik bağlanır."
-                            )))
-                            .wrap(),
-                        );
-                    },
-                );
-            };
-            let draw_step3 = |ui: &mut Ui, acts: &mut HomeActions| {
-                theme::step_card_status(
-                    ui,
-                    3,
-                    step3_done,
-                    icon::GAUGE,
-                    t!("Open Tactical Effectiveness", "Open Tactical Effectiveness", "Taktiksel Verimlilik ekranını aç"),
-                    |ui| {
-                        ui.add(
-                            egui::Label::new(theme::dim(t!(
-                                "Open het scherm in FM27 en klik op Gegevens vernieuwen.",
-                                "Open Tactical Effectiveness in FM27 and refresh data.",
-                                "FM27'de Taktiksel Verimlilik ekranını aç ve Verileri güncelle'ye tıkla."
-                            )))
-                            .wrap(),
-                        );
-                        ui.add_space(6.0);
-                        if theme::small_button(ui, t!("Gegevens vernieuwen", "Refresh data", "Verileri güncelle"), true).clicked() {
-                            acts.refresh_data = true;
-                        }
-                    },
-                );
-            };
-
-            if ui.available_width() >= 900.0 {
-                ui.columns(3, |cols| {
-                    draw_step1(&mut cols[0], &mut actions);
-                    draw_step2(&mut cols[1]);
-                    draw_step3(&mut cols[2], &mut actions);
-                });
-            } else {
-                draw_step1(ui, &mut actions);
-                ui.add_space(8.0);
-                draw_step2(ui);
-                ui.add_space(8.0);
-                draw_step3(ui, &mut actions);
-            }
-        });
         return actions;
     }
 
@@ -700,7 +600,8 @@ pub fn render(
         .iter()
         .filter_map(|p| (p.runtime_id != 0).then_some(p.intensity_action.map(|lvl| (p.runtime_id, lvl))).flatten())
         .collect();
-    let can_apply_att = live.connected && !apply_batch.is_empty();
+    let att_locked = individual::writes_locked(live);
+    let can_apply_att = live.connected && !att_locked && !apply_batch.is_empty();
 
     theme::card(ui, |ui| {
         ui.horizontal(|ui| {
@@ -718,6 +619,8 @@ pub fn render(
                 );
                 let disabled_tip = if !live.connected {
                     t!("Verbind met FM27", "Connect to FM27", "FM27'ye bağlanın")
+                } else if att_locked {
+                    individual::writes_locked_text()
                 } else {
                     t!(
                         "Geen openstaande intensiteitsvoorstellen",
@@ -786,6 +689,24 @@ mod tests {
         // FM'nin kendi takviminde görülen, tabloda olmayan kod: koduyla, "Rest" değil
         let s = slot_name(209);
         assert!(s.contains("209") && s != "Rest", "{s}");
+    }
+
+    #[test]
+    fn setup_steps_swap_screen_step_for_refresh_with_plugin() {
+        use SetupStep::*;
+        // Windows: köprü adımı 1, eklenti kuruluysa ekran açma adımı yerine "Verileri güncelle"
+        assert_eq!(setup_steps(true, true), [Bridge, StartFm, LoadSave, Refresh]);
+        assert_eq!(setup_steps(true, false), [Bridge, StartFm, LoadSave, OpenScreen]);
+        // macOS: köprü adımı yok, numaralar yine 1'den başlar ve atlamaz
+        assert_eq!(setup_steps(false, false), [StartFm, LoadSave, OpenScreen]);
+        assert_eq!(setup_steps(false, true), [StartFm, LoadSave, Refresh]);
+        for (bridge, plugin) in [(true, true), (true, false), (false, true), (false, false)] {
+            let steps = setup_steps(bridge, plugin);
+            // her adım tam bir kez, ekran ve güncelle adımı birlikte asla
+            assert_eq!(steps.contains(&OpenScreen), !plugin);
+            assert_eq!(steps.contains(&Refresh), plugin);
+            assert_eq!(steps.len(), 3 + usize::from(bridge));
+        }
     }
 
     #[test]
