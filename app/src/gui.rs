@@ -328,6 +328,35 @@ fn demo_teams_payload() -> Value {
     })
 }
 
+/// Testhulp (`FM27_SNAPSHOT` + `FM27_DEMO_SQUAD`): uzun adlı, kondisyonu farklı 30 oyunculuk örnek kadro.
+fn demo_squad_payload() -> Vec<Value> {
+    const NAMES: [&str; 10] = [
+        "Alexandre Lacazette-Dubois",
+        "Mert Günok",
+        "Gedson Fernandes Bernardo da Silva",
+        "Rafa Silva",
+        "Ciro Immobile",
+        "Emirhan Topçu",
+        "João Mário Naval Costa Eduardo",
+        "Felix Uduokhai",
+        "Necip Uysal",
+        "Jonas Svensson",
+    ];
+    (0..30u32)
+        .map(|i| {
+            json!({
+                "uid": 9000 + i,
+                "runtime_id": 5000 + i,
+                "name": format!("{} {}", NAMES[(i % 10) as usize], i / 10 + 1),
+                "age": 18 + (i * 7) % 17,
+                "condition": 7200 + (i * 937) % 2800,
+                "sharpness": 6000 + (i * 613) % 4000,
+                "injuries": [],
+            })
+        })
+        .collect()
+}
+
 fn find_prefix<'a>(obj: &'a serde_json::Value, prefix: &str) -> Option<&'a serde_json::Value> {
     let map = obj.as_object()?;
     let with_colon = format!("{prefix}:");
@@ -568,6 +597,12 @@ impl App {
             _ => {}
         }
         i18n::set(settings.lang);
+        // testhulp (ekran görüntüsü): FM27_TEAM=first → A takım, FM27_TEAM=<n> → takım listesindeki n. takım;
+        // yalnızca bu oturum, settings.json'a ancak başka bir ayar değişince yazılır
+        if let Ok(v) = std::env::var("FM27_TEAM") {
+            let slot = if v == "first" { None } else { v.parse().ok() };
+            settings.switch_planner(slot);
+        }
         let active_team = settings.training_team;
         let cal_opts = CalendarOptions::default();
         let calendar = std::fs::read_to_string(calendar_file_for(active_team))
@@ -652,6 +687,10 @@ impl App {
                 if std::env::var_os("FM27_SNAPSHOT").is_some() && std::env::var_os("FM27_DEMO_TEAMS").is_some() {
                     l.teams = Some(demo_teams_payload());
                 }
+                if std::env::var_os("FM27_SNAPSHOT").is_some() && std::env::var_os("FM27_DEMO_SQUAD").is_some() {
+                    l.connected = true;
+                    l.squad = demo_squad_payload();
+                }
                 l
             },
             settings,
@@ -674,12 +713,14 @@ impl App {
         if self.frames == 2 || (self.live.connected && self.individual.bottlenecks.is_empty()) {
             self.sync_from_bepinex(false);
         }
-        if self.live.connected && self.live.training.is_none() && !self.live.busy() && t < 20.0 {
+        // örnek kadro (FM27_DEMO_SQUAD): gerçek bağlantı yok, takvim istenmez
+        let demo_squad = std::env::var_os("FM27_DEMO_SQUAD").is_some();
+        if self.live.connected && !demo_squad && self.live.training.is_none() && !self.live.busy() && t < 20.0 {
             self.live.training(ctx, &self.eff, &self.settings.planner, false, true);
         }
         let players_ready = self.page != Page::Individual || !self.individual.bottlenecks.is_empty() || t >= 5.0;
         let connected_ready = self.live.connected && t >= 1.5 && !self.live.busy() && self.live.training.is_some() && players_ready;
-        let offline_ready = !self.live.connected && t >= 3.5 && !self.live.busy();
+        let offline_ready = (!self.live.connected || demo_squad) && t >= 3.5 && !self.live.busy();
         if self.frames < 100_000 && (connected_ready || offline_ready || t >= 25.0) {
             self.frames = 100_000;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
@@ -1168,7 +1209,8 @@ impl App {
                         msg.push(' ');
                         msg.push_str(&t!(
                             format!("Kijk na (kleur en vulling kloppen niet): {}. Pas aan met 'Waarden handmatig aanpassen'.", doubts.join(", ")),
-                            format!("Please check (colour and fill disagree): {}. Fix them with 'Adjust values manually'.", doubts.join(", "))
+                            format!("Please check (colour and fill disagree): {}. Fix them with 'Adjust values manually'.", doubts.join(", ")),
+                            format!("Kontrol edin (renk ve doluluk uyuşmuyor): {}. 'Değerleri elle düzenle' ile düzeltin.", doubts.join(", "))
                         ));
                     }
                     let incomplete = a.gauges.len() < 17 || a.components.len() < 4 || !doubts.is_empty();
@@ -2664,7 +2706,7 @@ impl App {
                         self.after_export(r);
                     }
                     let (n, u) = (self.year.len(), unique_schedules(&self.year).len());
-                    ui.label(theme::faint(t!(format!("{n} weken · {u} verschillende weekschema's"), format!("{n} weeks · {u} distinct weekly schedules"))));
+                    ui.label(theme::faint(t!(format!("{n} weken · {u} verschillende weekschema's"), format!("{n} weeks · {u} distinct weekly schedules"), format!("{n} hafta · {u} farklı haftalık program"))));
                 }
             });
         });
@@ -2715,7 +2757,7 @@ impl App {
         match res {
             Ok(p) => {
                 open_path(&p);
-                self.notify(t!(format!("Opgeslagen: {}", p.display()), format!("Saved: {}", p.display())));
+                self.notify(t!(format!("Opgeslagen: {}", p.display()), format!("Saved: {}", p.display()), format!("Kaydedildi: {}", p.display())));
             }
             Err(e) => self.set_status(format!("{e:#}"), true),
         }
@@ -2864,7 +2906,7 @@ impl App {
                 icon::USERS_THREE,
                 t!("Beste elf", "Best eleven"),
                 &format!("{best_avg:.0}"),
-                &if gain >= 0.5 { t!(format!("+{gain:.1} te winnen"), format!("+{gain:.1} to gain")) } else { t!("je elftal is al het beste".to_string(), "your eleven is already the best".to_string()) },
+                &if gain >= 0.5 { t!(format!("+{gain:.1} te winnen"), format!("+{gain:.1} to gain"), format!("+{gain:.1} kazanılabilir")) } else { t!("je elftal is al het beste".to_string(), "your eleven is already the best".to_string(), "ilk 11'iniz zaten en iyisi".to_string()) },
                 theme::rgb(level_color(best_avg)),
                 Some(best_avg),
             );
@@ -2884,7 +2926,7 @@ impl App {
                 icon::USERS_THREE,
                 t!("Beste elf", "Best eleven"),
                 &format!("{best_avg:.0}"),
-                &if gain >= 0.5 { t!(format!("+{gain:.1} te winnen"), format!("+{gain:.1} to gain")) } else { t!("je elftal is al het beste".to_string(), "your eleven is already the best".to_string()) },
+                &if gain >= 0.5 { t!(format!("+{gain:.1} te winnen"), format!("+{gain:.1} to gain"), format!("+{gain:.1} kazanılabilir")) } else { t!("je elftal is al het beste".to_string(), "your eleven is already the best".to_string(), "ilk 11'iniz zaten en iyisi".to_string()) },
                 theme::rgb(level_color(best_avg)),
                 Some(best_avg),
             );
@@ -4156,6 +4198,7 @@ impl eframe::App for App {
                                     self.render_start_card(ui, ctx);
                                 }
                                 let (msg, err) = (self.status.clone(), self.status_error);
+                                let team_lbl = self.active_team_short_label();
                                 let act = crate::home::render(
                                     ui,
                                     &self.eff,
@@ -4167,6 +4210,7 @@ impl eframe::App for App {
                                     &self.individual,
                                     &msg,
                                     err,
+                                    team_lbl.as_deref(),
                                 );
                                 if act.refresh_data {
                                     self.refresh_data_auto(ctx);
@@ -4392,7 +4436,7 @@ fn week_card(
         ui.horizontal_wrapped(|ui| {
             let targets = week_preview_targets(&w.planned);
             let title = readable_plan_title(&w.focus, &targets, no_tactical, w.kind);
-            let hdr = format!("{} · {title}", t!(format!("Week van {}", i18n::date_short(w.start)), format!("Week of {}", i18n::date_short(w.start))));
+            let hdr = format!("{} · {title}", t!(format!("Week van {}", i18n::date_short(w.start)), format!("Week of {}", i18n::date_short(w.start)), format!("{} haftası", i18n::date_short(w.start))));
             let lbl = ui.label(theme::h2(hdr));
             if !w.name.is_empty() {
                 lbl.on_hover_text(&w.name);
@@ -4412,7 +4456,16 @@ fn week_card(
                 theme::pill(ui, t!("Rustweek: blijft van FM", "Rest week: kept from FM"), theme::WARNING);
                 return;
             }
-            theme::pill(ui, &t!(format!("{} wedstrijd(en)", w.matches), format!("{} match(es)", w.matches)), theme::DANGER);
+            let m = w.matches;
+            theme::pill(
+                ui,
+                &t!(
+                    format!("{m} {}", i18n::plural(m, "wedstrijd", "wedstrijden")),
+                    format!("{m} {}", i18n::plural(m, "match", "matches")),
+                    format!("{m} maç")
+                ),
+                theme::DANGER,
+            );
             if matches!(w.kind, WeekKind::InternationalBreak | WeekKind::WinterBreak | WeekKind::PreSeasonEarly | WeekKind::PreSeasonMid | WeekKind::PreSeasonLate) {
                 theme::pill(ui, w.kind.label(), theme::INFO);
             }
@@ -4426,9 +4479,26 @@ fn week_card(
             }
             let pending = (0..7).filter(|d| w.current[*d] != w.planned[*d]).count();
             if w.written > 0 {
-                theme::pill(ui, &t!(format!("{} dagen teruggezet", w.written), format!("{} days restored", w.written)), theme::SUCCESS);
+                let n = w.written;
+                theme::pill(
+                    ui,
+                    &t!(
+                        format!("{n} {} teruggezet", i18n::plural(n, "dag", "dagen")),
+                        format!("{n} {} restored", i18n::plural(n, "day", "days")),
+                        format!("{n} gün plana döndürüldü")
+                    ),
+                    theme::SUCCESS,
+                );
             } else if pending > 0 {
-                theme::pill(ui, &t!(format!("{pending} dagen wijken af van je plan"), format!("{pending} days differ from your plan")), theme::WARNING);
+                theme::pill(
+                    ui,
+                    &t!(
+                        format!("{pending} {}", i18n::plural(pending, "dag wijkt af van je plan", "dagen wijken af van je plan")),
+                        format!("{pending} {}", i18n::plural(pending, "day differs from your plan", "days differ from your plan")),
+                        format!("{pending} gün planınızdan farklı")
+                    ),
+                    theme::WARNING,
+                );
             } else {
                 theme::pill(ui, t!("volgens plan", "on plan"), theme::SUCCESS);
             }
@@ -4466,7 +4536,8 @@ fn week_card(
                         .add(egui::Label::new(RichText::new(format!("FM: {}", codes_text(&h))).size(10.5).color(theme::TEXT_FAINT).strikethrough()).truncate())
                         .on_hover_text(t!(
                             format!("FM had ingepland: {}", codes_text(&h)),
-                            format!("FM had planned: {}", codes_text(&h))
+                            format!("FM had planned: {}", codes_text(&h)),
+                            format!("FM'nin planı: {}", codes_text(&h))
                         ));
                 }
             }

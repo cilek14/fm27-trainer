@@ -319,6 +319,8 @@ pub fn render(
     individual: &IndividualState,
     status_msg: &str,
     status_error: bool,
+    // antrenman takımı A takım değilse kısa adı ("U19"): sonraki maç o takımın maçıdır
+    team_label: Option<&str>,
 ) -> HomeActions {
     let mut actions = HomeActions {
         refresh_data: false,
@@ -425,10 +427,11 @@ pub fn render(
                 ui.label(theme::faint("·"));
                 let wd = crate::i18n::weekday_short(nm.weekday().num_days_from_monday() as usize);
                 let ds = crate::i18n::date_short(nm);
+                let team = team_label.map(|t| format!(" ({t})")).unwrap_or_default();
                 ui.label(theme::dim(t!(
-                    format!("Volgende wedstrijd: {wd} {ds}"),
-                    format!("Next match: {wd} {ds}"),
-                    format!("Sonraki maç: {wd} {ds}")
+                    format!("Volgende wedstrijd: {wd} {ds}{team}"),
+                    format!("Next match: {wd} {ds}{team}"),
+                    format!("Sonraki maç: {wd} {ds}{team}")
                 )));
             }
         });

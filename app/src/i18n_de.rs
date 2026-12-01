@@ -514,11 +514,14 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "In possession" => "Im Ballbesitz",
         "Out of possession" => "Gegen den Ball",
         "Full week of rest" => "Vollständige Ruhewoche",
+        "training calendar" => "Trainingskalender",
+        "game date" => "Spieldatum",
         _ => en,
     }
 }
 
 pub fn translate_dynamic(en: String) -> String {
+    let en = crate::i18n::plural_key(en);
     if en == "your eleven is already the best" {
         return "deine Elf ist bereits optimal".into();
     }

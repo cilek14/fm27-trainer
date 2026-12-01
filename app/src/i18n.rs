@@ -160,6 +160,33 @@ macro_rules! t {
     };
 }
 
+/// Sayıya göre tekil/çoğul biçim (NL/EN; Türkçede sayıdan sonra isim tekil kalır).
+pub fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
+    if n == 1 { one } else { many }
+}
+
+/// İngilizce tekil/çoğul biçimleri DE/FR/IT/ES tablolarının anahtar biçimine çevirir
+/// ("1 match" / "2 matches" → "… match(es)", "1 day restored" → "1 days restored").
+pub fn plural_key(en: String) -> String {
+    const RULES: [(&str, &str); 7] = [
+        (" matches this week", " match(es) this week"),
+        (" matches", " match(es)"),
+        (" match", " match(es)"),
+        (" day differs from your plan", " days differ from your plan"),
+        (" day restored", " days restored"),
+        (" day written into FM.", " days written into FM."),
+        (" day put back on plan (FM had re-planned the week).", " days put back on plan (FM had re-planned the week)."),
+    ];
+    for (from, to) in RULES {
+        if let Some(head) = en.strip_suffix(from)
+            && head.ends_with(|c: char| c.is_ascii_digit())
+        {
+            return format!("{head}{to}");
+        }
+    }
+    en
+}
+
 /// Kısa ay adları.
 pub fn month_short(m: u32) -> &'static str {
     const NL: [&str; 12] = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
@@ -221,6 +248,20 @@ pub fn date_short(d: chrono::NaiveDate) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plural_forms_map_to_table_keys() {
+        assert_eq!(plural(1, "match", "matches"), "match");
+        assert_eq!(plural(3, "match", "matches"), "matches");
+        assert_eq!(plural_key("1 match".into()), "1 match(es)");
+        assert_eq!(plural_key("2 matches".into()), "2 match(es)");
+        assert_eq!(plural_key("1 day differs from your plan".into()), "1 days differ from your plan");
+        assert_eq!(plural_key("Week of 9 Aug: 1 day written into FM.".into()), "Week of 9 Aug: 1 days written into FM.");
+        // sayı olmayan metin değişmez
+        assert_eq!(plural_key("Rematch".into()), "Rematch");
+        // DE tablosu yeni İngilizce biçimleri de çevirir
+        assert_eq!(crate::i18n_de::translate_dynamic("2 matches".into()), "2 Spiel(e)");
+    }
 
     #[test]
     fn from_locale_maps_supported_languages_and_defaults_to_english() {

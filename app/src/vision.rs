@@ -1510,7 +1510,8 @@ pub fn analyze_screen() -> Result<(Analysis, RgbaImage)> {
                 "{} {send}",
                 crate::t!(
                     format!("Op de opname van het FM-venster staat bijna geen tekst ({} regels). Staat FM in beeld (niet geminimaliseerd)? Zet FM anders op venster of randloos venster en probeer opnieuw.", lines.len()),
-                    format!("The capture of the FM window has almost no text ({} lines). Is FM visible (not minimised)? Otherwise switch FM to windowed or borderless and try again.", lines.len())
+                    format!("The capture of the FM window has almost no text ({} lines). Is FM visible (not minimised)? Otherwise switch FM to windowed or borderless and try again.", lines.len()),
+                    format!("FM penceresinin görüntüsünde neredeyse hiç metin yok ({} satır). FM görünür mü (simge durumunda değil)? Değilse FM'yi pencereli ya da kenarlıksız pencere moduna alıp tekrar deneyin.", lines.len())
                 )
             );
         }
@@ -1521,7 +1522,8 @@ pub fn analyze_screen() -> Result<(Analysis, RgbaImage)> {
                 "{} {send}",
                 crate::t!(
                     format!("Geen labels van de Breakdown gevonden (OCR-taal {}). Open in FM27 Training → Tactical Effectiveness met de Breakdown in beeld. FM in het Chinees, Japans, Koreaans, Russisch of Grieks? Dan moet Windows die taal kunnen lezen: Instellingen → Tijd en taal → Taal en regio → taal toevoegen, met 'Optische tekenherkenning'. Of zet FM op Engels.", a.ocr),
-                    format!("No Breakdown labels found (OCR language {}). Open Training → Tactical Effectiveness in FM27 with the Breakdown on screen. FM in Chinese, Japanese, Korean, Russian or Greek? Then Windows must be able to read that language: Settings → Time & language → Language & region → Add a language, with 'Optical character recognition'. Or switch FM to English.", a.ocr)
+                    format!("No Breakdown labels found (OCR language {}). Open Training → Tactical Effectiveness in FM27 with the Breakdown on screen. FM in Chinese, Japanese, Korean, Russian or Greek? Then Windows must be able to read that language: Settings → Time & language → Language & region → Add a language, with 'Optical character recognition'. Or switch FM to English.", a.ocr),
+                    format!("Taktiksel Verimlilik dökümünün etiketleri bulunamadı (OCR dili {}). FM27'de Antrenman → Taktiksel Verimlilik ekranını döküm görünür şekilde açın. FM Çince, Japonca, Korece, Rusça veya Yunanca mı? O zaman Windows'un o dili okuyabilmesi gerekir: Ayarlar → Saat ve dil → Dil ve bölge → Dil ekle, 'Optik karakter tanıma' ile. Ya da FM'yi İngilizceye alın.", a.ocr)
                 )
             );
         }
@@ -1529,7 +1531,8 @@ pub fn analyze_screen() -> Result<(Analysis, RgbaImage)> {
             "{} {send}",
             crate::t!(
                 format!("Breakdown-scherm niet herkend ({} van 17 meters gevonden). Open in FM27 het Tactical Effectiveness-overzicht met de Breakdown (Tactical Understanding / Player Ability / Player Buy-In / Next Match Info) en probeer opnieuw.", a.gauges.len()),
-                format!("Breakdown screen not recognised ({} of 17 gauges found). Open the Tactical Effectiveness overview with the Breakdown (Tactical Understanding / Player Ability / Player Buy-In / Next Match Info) in FM27 and try again.", a.gauges.len())
+                format!("Breakdown screen not recognised ({} of 17 gauges found). Open the Tactical Effectiveness overview with the Breakdown (Tactical Understanding / Player Ability / Player Buy-In / Next Match Info) in FM27 and try again.", a.gauges.len()),
+                format!("Döküm ekranı tanınmadı (17 göstergeden {} tanesi bulundu). FM27'de Taktiksel Verimlilik genel görünümünü döküm (Taktik Anlayış / Oyuncu Yeteneği / Oyuncu Benimsemesi / Sonraki Maç Bilgisi) açıkken açıp tekrar deneyin.", a.gauges.len())
             )
         );
     }

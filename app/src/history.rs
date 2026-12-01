@@ -273,9 +273,12 @@ pub fn render_trend_card(ui: &mut Ui, points: &[HistoryPoint], eff: &Effectivene
             return;
         }
 
-        // Üst renkli efsane — kutucuklarla aynı güncel skor + fark kaynağı
-        ui.horizontal_wrapped(|ui| {
-            for (i, c) in Component::ALL.iter().enumerate() {
+        // Üst renkli efsane — kutucuklarla aynı güncel skor + fark kaynağı. Her öğe bölünmez (nokta + metin);
+        // tek satıra sığmazsa 2 × 2 düzen ("Next / Match Info" gibi kelime ortasından kırılmaz)
+        let legend: Vec<String> = Component::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
                 let val = eff.component(*c);
                 let d = diff.map(|d| d.components[i]).unwrap_or(0.0);
                 let sign = if d >= 0.5 {
@@ -285,15 +288,45 @@ pub fn render_trend_card(ui: &mut Ui, points: &[HistoryPoint], eff: &Effectivene
                 } else {
                     String::new()
                 };
+                format!("{}: {:.0}{sign}", c.display_label(), val)
+            })
+            .collect();
+        let legend_font = FontId::proportional(12.5);
+        let item_w: Vec<f32> = legend
+            .iter()
+            .map(|t| ui.fonts(|f| f.layout_no_wrap(t.clone(), legend_font.clone(), theme::TEXT_DIM).size().x) + 10.0 + 6.0)
+            .collect();
+        let gap = 16.0;
+        let one_row = item_w.iter().sum::<f32>() + gap * 3.0 <= ui.available_width();
+        let legend_item = |ui: &mut egui::Ui, i: usize| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
                 theme::status_dot(ui, COMP_COLORS[i]);
-                ui.label(
-                    egui::RichText::new(format!("{}: {:.0}{sign}", c.display_label(), val))
-                        .size(12.5)
-                        .color(theme::TEXT_DIM),
+                ui.add(
+                    egui::Label::new(egui::RichText::new(&legend[i]).font(legend_font.clone()).color(theme::TEXT_DIM))
+                        .truncate(),
                 );
-                ui.add_space(10.0);
-            }
-        });
+            });
+        };
+        if one_row {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for i in 0..legend.len() {
+                    legend_item(ui, i);
+                }
+            });
+        } else {
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for row in 0..2 {
+                    ui.columns(2, |cols| {
+                        for (k, col) in cols.iter_mut().enumerate() {
+                            legend_item(col, row * 2 + k);
+                        }
+                    });
+                }
+            });
+        }
         ui.add_space(8.0);
 
         let w = ui.available_width().max(260.0);

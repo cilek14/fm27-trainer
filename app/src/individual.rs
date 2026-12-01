@@ -2523,7 +2523,7 @@ pub fn render_page(
                     ui,
                     &t!(
                         format!("{week_matches} wedstr. deze week"),
-                        format!("{week_matches} match(es) this week"),
+                        format!("{week_matches} matches this week"),
                         format!("Bu hafta {week_matches} maç")
                     ),
                     theme::DANGER,
@@ -2582,20 +2582,29 @@ pub fn render_page(
             let show_intensity = rows.iter().any(|r| r.intensity_rec.is_some());
             let show_focus = rows.iter().any(|r| r.focus_rec.is_some() || r.focus_cur_name.is_some());
 
-            let hdr_font = egui::FontId::new(11.0, theme::bold());
-            let cell_font = egui::FontId::new(11.5, theme::bold());
+            // sütun genişlikleri hücrelerin gerçek çizimiyle ölçülür (başlık: col_header, değer: pill + "FM: …"),
+            // yoksa grid kartın sağından taşıyordu
+            let hdr_font = egui::FontId::new(12.5, theme::semibold());
+            let pill_font = egui::FontId::new(12.0, theme::medium());
+            let faint_font = egui::FontId::proportional(12.0);
             let spacing_x = 12.0_f32;
-            let checkbox_w = 22.0_f32;
-            let col_width = |hdr: &str, vals: &[String], extra: f32| -> f32 {
-                ui.fonts(|f| {
-                    let hw = f.layout_no_wrap(format!("{hdr} ▲"), hdr_font.clone(), theme::TEXT).size().x;
-                    let vw = vals
-                        .iter()
-                        .map(|v| f.layout_no_wrap(v.clone(), cell_font.clone(), theme::TEXT).size().x + extra)
-                        .fold(0.0_f32, f32::max);
-                    hw.max(vw).ceil() + 4.0
-                })
+            let item_gap = ui.spacing().item_spacing.x;
+            let checkbox_w = ui.spacing().interact_size.y.max(ui.spacing().icon_width);
+            let text_w = |s: &str, font: &egui::FontId| -> f32 {
+                ui.fonts(|f| f.layout_no_wrap(s.to_owned(), font.clone(), theme::TEXT).size().x)
             };
+            let hdr_w = |h: &str| text_w(&format!("{h} ▲"), &hdr_font).ceil() + 4.0;
+            let pill_w = |v: &str| text_w(v, &pill_font) + 18.0;
+            // "FM: …" eki ya da onay simgesi
+            let suffix_w = |cur: Option<&str>, same: bool| -> f32 {
+                item_gap
+                    + if same {
+                        14.0
+                    } else {
+                        text_w(&format!("FM: {}", cur.unwrap_or("?")), &faint_font)
+                    }
+            };
+            let col_w = |hdr: &str, cells: &mut dyn Iterator<Item = f32>| -> f32 { cells.fold(hdr_w(hdr), f32::max).ceil() + 2.0 };
 
             let hdr_player = t!("Speler", "Player", "Oyuncu");
             let hdr_pos = t!("Pos", "Pos", "Mevki");
@@ -2605,49 +2614,34 @@ pub fn render_page(
             let hdr_int = t!("Aanbevolen intensiteit", "Rec. intensity", "Önerilen yoğunluk");
             let hdr_foc = t!("Aanbevolen focus", "Rec. focus", "Önerilen ek odak");
 
-            let pos_w = if show_pos {
-                let vals: Vec<String> = rows.iter().filter_map(|r| r.position.map(str::to_string)).collect();
-                col_width(hdr_pos, &vals, 18.0)
-            } else {
-                0.0
-            };
-            let cond_w = if show_cond {
-                let vals: Vec<String> = rows.iter().filter_map(|r| r.condition.map(|c| format!("{c:.0}%"))).collect();
-                col_width(hdr_cond, &vals, 18.0)
-            } else {
-                0.0
-            };
+            let pos_w = if show_pos { col_w(hdr_pos, &mut rows.iter().filter_map(|r| r.position.map(pill_w))) } else { 0.0 };
+            let cond_w = if show_cond { col_w(hdr_cond, &mut std::iter::once(pill_w("100%"))) } else { 0.0 };
             let risk_w = if show_risk {
-                let vals = vec![
-                    t!("BLESSURE", "INJURED", "SAKAT").to_string(),
-                    t!("RUST", "REST", "DİNLENDİR").to_string(),
-                ];
-                col_width(hdr_risk, &vals, 18.0)
+                col_w(hdr_risk, &mut [t!("BLESSURE", "INJURED", "SAKAT"), t!("RUST", "REST", "DİNLENDİR")].into_iter().map(pill_w))
             } else {
                 0.0
             };
-            let tac_w = if show_tactical {
-                let vals: Vec<String> = rows.iter().filter_map(|r| r.tactical_overall.map(|v| format!("{v:.0}"))).collect();
-                col_width(hdr_tac, &vals, 18.0)
-            } else {
-                0.0
-            };
+            let tac_w = if show_tactical { col_w(hdr_tac, &mut std::iter::once(pill_w("100"))) } else { 0.0 };
             let int_w = if show_intensity {
-                let vals: Vec<String> = rows.iter().filter_map(|r| r.intensity_rec.map(|l| l.short_label().to_string())).collect();
-                col_width(hdr_int, &vals, 36.0)
+                col_w(
+                    hdr_int,
+                    &mut rows.iter().filter_map(|r| {
+                        r.intensity_rec.map(|l| {
+                            pill_w(l.short_label()) + suffix_w(r.intensity_cur.map(|c| c.short_label()), r.intensity_cur == Some(l))
+                        })
+                    }),
+                )
             } else {
                 0.0
             };
             let foc_w = if show_focus {
-                let vals: Vec<String> = rows
-                    .iter()
-                    .filter_map(|r| {
-                        r.focus_rec
-                            .map(|f| f.label().to_string())
-                            .or_else(|| r.focus_cur_name.clone())
-                    })
-                    .collect();
-                col_width(hdr_foc, &vals, 36.0)
+                col_w(
+                    hdr_foc,
+                    &mut rows.iter().map(|r| match r.focus_rec {
+                        Some(f) => pill_w(f.label()) + suffix_w(r.focus_cur_name.as_deref(), r.focus_active),
+                        None => r.focus_cur_name.as_deref().map(pill_w).unwrap_or(0.0),
+                    }),
+                )
             } else {
                 0.0
             };
@@ -2660,229 +2654,233 @@ pub fn render_page(
                 + usize::from(show_intensity)
                 + usize::from(show_focus);
             let fixed_w = pos_w + cond_w + risk_w + tac_w + int_w + foc_w;
-            let name_w = (ui.available_width() - checkbox_w - fixed_w - spacing_x * (num_cols.saturating_sub(1)) as f32)
-                .max(160.0);
+            // ad sütunu kalan genişliği alır; çok dar ekranda tablo kart içinde yatay kayar (sayfa taşmaz)
+            let name_w = (ui.available_width() - checkbox_w - fixed_w - spacing_x * (num_cols.saturating_sub(1)) as f32 - 10.0)
+                .max(140.0);
 
-            egui::Grid::new("unified_players_grid")
-                .num_columns(num_cols)
-                .spacing([spacing_x, 7.0])
-                .striped(true)
-                .show(ui, |ui| {
-                    if ui
-                        .add_enabled(
-                            !selectable_keys.is_empty(),
-                            egui::Checkbox::without_text(&mut all_checked),
-                        )
-                        .changed()
-                    {
-                        if all_checked {
-                            for k in &selectable_keys {
-                                state.selected_players.insert(*k);
-                            }
-                        } else {
-                            state.selected_players.clear();
-                        }
-                    }
-
-                    let mut cols: Vec<(PlayerSortCol, &str, f32)> = Vec::with_capacity(num_cols - 1);
-                    cols.push((PlayerSortCol::Name, hdr_player, name_w));
-                    if show_pos {
-                        cols.push((PlayerSortCol::Position, hdr_pos, pos_w));
-                    }
-                    if show_cond {
-                        cols.push((PlayerSortCol::Condition, hdr_cond, cond_w));
-                    }
-                    if show_risk {
-                        cols.push((PlayerSortCol::Risk, hdr_risk, risk_w));
-                    }
-                    if show_tactical {
-                        cols.push((PlayerSortCol::TacticalScore, hdr_tac, tac_w));
-                    }
-                    if show_intensity {
-                        cols.push((PlayerSortCol::RecommendedIntensity, hdr_int, int_w));
-                    }
-                    if show_focus {
-                        cols.push((PlayerSortCol::RecommendedFocus, hdr_foc, foc_w));
-                    }
-
-                    for (col, label, w) in cols {
-                        let active = state.sort_col == col;
-                        let arrow = if active {
-                            if state.sort_asc { " ▲" } else { " ▼" }
-                        } else {
-                            ""
-                        };
-                        let hdr_txt = theme::col_header(&format!("{label}{arrow}"))
-                            .color(if active { theme::TEXT } else { theme::TEXT_FAINT });
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(w, 20.0),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                ui.set_min_width(w);
-                                let resp = ui.add(egui::Label::new(hdr_txt).sense(egui::Sense::click()));
-                                if resp.clicked() {
-                                    if active {
-                                        state.sort_asc = !state.sort_asc;
-                                    } else {
-                                        state.sort_col = col;
-                                        state.sort_asc = col != PlayerSortCol::Risk;
-                                    }
-                                }
-                                resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                            },
-                        );
-                    }
-                    ui.end_row();
-
-                    for r in &rows {
-                        let can_pick = r.has_applicable_suggestion(&state.focus_options);
-                        let mut checked = state.selected_players.contains(&r.key);
+            egui::ScrollArea::horizontal().id_salt("unified_players_scroll").auto_shrink([false, true]).show(ui, |ui| {
+                egui::Grid::new("unified_players_grid")
+                    .num_columns(num_cols)
+                    .spacing([spacing_x, 7.0])
+                    .striped(true)
+                    .show(ui, |ui| {
                         if ui
-                            .add_enabled(can_pick, egui::Checkbox::without_text(&mut checked))
+                            .add_enabled(
+                                !selectable_keys.is_empty(),
+                                egui::Checkbox::without_text(&mut all_checked),
+                            )
                             .changed()
                         {
-                            if checked {
-                                state.selected_players.insert(r.key);
-                            } else {
-                                state.selected_players.remove(&r.key);
-                            }
-                        }
-
-                        let mut name_tip = String::new();
-                        if let Some(a) = r.age {
-                            name_tip.push_str(&format!("{a}"));
-                        }
-                        if let Some(s) = r.sharpness {
-                            if !name_tip.is_empty() {
-                                name_tip.push_str(" · ");
-                            }
-                            name_tip.push_str(&format!("{s:.0}%"));
-                        }
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(name_w, 22.0),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                ui.set_min_width(name_w);
-                                let name_lbl = ui.label(theme::label_strong(&r.name));
-                                if !name_tip.is_empty() {
-                                    name_lbl.on_hover_text(name_tip);
+                            if all_checked {
+                                for k in &selectable_keys {
+                                    state.selected_players.insert(*k);
                                 }
-                            },
-                        );
+                            } else {
+                                state.selected_players.clear();
+                            }
+                        }
 
+                        let mut cols: Vec<(PlayerSortCol, &str, f32)> = Vec::with_capacity(num_cols - 1);
+                        cols.push((PlayerSortCol::Name, hdr_player, name_w));
                         if show_pos {
-                            if let Some(pos) = r.position.filter(|p| !p.is_empty()) {
-                                theme::pill(ui, pos, theme::ACCENT);
-                            } else {
-                                ui.label("");
-                            }
+                            cols.push((PlayerSortCol::Position, hdr_pos, pos_w));
                         }
-
                         if show_cond {
-                            if let Some(c) = r.condition {
-                                let cond_col = if c >= 85.0 {
-                                    theme::SUCCESS
-                                } else if c >= 72.0 {
-                                    theme::WARNING
-                                } else {
-                                    theme::DANGER
-                                };
-                                theme::pill(ui, &format!("{c:.0}%"), cond_col);
-                            } else {
-                                ui.label(theme::faint("—"));
-                            }
+                            cols.push((PlayerSortCol::Condition, hdr_cond, cond_w));
                         }
-
                         if show_risk {
-                            if r.injured {
-                                theme::pill(ui, t!("BLESSURE", "INJURED", "SAKAT"), theme::DANGER);
-                            } else if r.rest_match_warning {
-                                theme::pill(ui, t!("RUST", "REST", "DİNLENDİR"), theme::WARNING);
-                            } else {
-                                ui.label(theme::faint("—"));
-                            }
+                            cols.push((PlayerSortCol::Risk, hdr_risk, risk_w));
                         }
-
                         if show_tactical {
-                            if let Some(ov) = r.tactical_overall {
-                                let resp = ui
-                                    .horizontal(|ui| {
-                                        theme::pill(ui, &format!("{ov:.0}"), theme::rgb(level_color(ov)));
-                                    })
-                                    .response;
-                                if let Some(det) = &r.tactical_detail {
-                                    resp.on_hover_text(det);
-                                }
-                            } else {
-                                ui.label(theme::faint("—"));
-                            }
+                            cols.push((PlayerSortCol::TacticalScore, hdr_tac, tac_w));
                         }
-
                         if show_intensity {
-                            if let Some(lvl) = r.intensity_rec {
-                                let resp = ui
-                                    .horizontal(|ui| {
-                                        theme::pill(ui, lvl.short_label(), lvl.color());
-                                        match r.intensity_cur {
-                                            Some(cur) if cur == lvl => {
-                                                ui.label(theme::ic(icon::CHECK_CIRCLE).color(theme::SUCCESS).size(13.0))
-                                                    .on_hover_text(t!("Actief in FM", "Active in FM", "FM'de aktif"));
-                                            }
-                                            Some(cur) => {
-                                                ui.label(theme::faint(format!("FM: {}", cur.short_label())))
-                                                    .on_hover_text(t!("Huidige waarde in FM", "Current value in FM", "FM'deki mevcut değer"));
-                                            }
-                                            None => fm_unknown(ui),
-                                        }
-                                    })
-                                    .response;
-                                if let Some(why) = &r.intensity_reason {
-                                    resp.on_hover_text(why);
-                                }
-                            } else {
-                                ui.label(theme::faint("—"));
-                            }
+                            cols.push((PlayerSortCol::RecommendedIntensity, hdr_int, int_w));
                         }
-
                         if show_focus {
-                            if let Some(fc) = r.focus_rec {
-                                let resp = ui
-                                    .horizontal(|ui| {
-                                        theme::pill(ui, fc.label(), theme::INFO);
-                                        if r.focus_active {
-                                            ui.label(theme::ic(icon::CHECK_CIRCLE).color(theme::SUCCESS).size(13.0))
-                                                .on_hover_text(t!("✓ Gezet", "✓ Set", "✓ Seçildi"));
-                                        } else if let Some(cur) = &r.focus_cur_name {
-                                            ui.label(theme::faint(format!("FM: {cur}")))
-                                                .on_hover_text(t!("Huidige waarde in FM", "Current value in FM", "FM'deki mevcut değer"));
-                                        } else {
-                                            fm_unknown(ui);
-                                        }
-                                    })
-                                    .response;
-                                let base_tip = r.focus_reason.as_deref().or(r.focus_weak_attrs.as_deref());
-                                match (base_tip, &r.focus_cur_name) {
-                                    (Some(tip), Some(cur)) => {
-                                        resp.on_hover_text(format!("{tip}\nFM: {cur}"));
-                                    }
-                                    (Some(tip), None) => {
-                                        resp.on_hover_text(tip);
-                                    }
-                                    (None, Some(cur)) => {
-                                        resp.on_hover_text(format!("FM: {cur}"));
-                                    }
-                                    (None, None) => {}
-                                }
-                            } else if let Some(cur) = &r.focus_cur_name {
-                                theme::pill(ui, cur, theme::TEXT_FAINT);
-                            } else {
-                                ui.label(theme::faint("—"));
-                            }
+                            cols.push((PlayerSortCol::RecommendedFocus, hdr_foc, foc_w));
                         }
 
+                        for (col, label, w) in cols {
+                            let active = state.sort_col == col;
+                            let arrow = if active {
+                                if state.sort_asc { " ▲" } else { " ▼" }
+                            } else {
+                                ""
+                            };
+                            let hdr_txt = theme::col_header(&format!("{label}{arrow}"))
+                                .color(if active { theme::TEXT } else { theme::TEXT_FAINT });
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(w, 20.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.set_min_width(w);
+                                    let resp = ui.add(egui::Label::new(hdr_txt).sense(egui::Sense::click()));
+                                    if resp.clicked() {
+                                        if active {
+                                            state.sort_asc = !state.sort_asc;
+                                        } else {
+                                            state.sort_col = col;
+                                            state.sort_asc = col != PlayerSortCol::Risk;
+                                        }
+                                    }
+                                    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                },
+                            );
+                        }
                         ui.end_row();
-                    }
-                });
+
+                        for r in &rows {
+                            let can_pick = r.has_applicable_suggestion(&state.focus_options);
+                            let mut checked = state.selected_players.contains(&r.key);
+                            if ui
+                                .add_enabled(can_pick, egui::Checkbox::without_text(&mut checked))
+                                .changed()
+                            {
+                                if checked {
+                                    state.selected_players.insert(r.key);
+                                } else {
+                                    state.selected_players.remove(&r.key);
+                                }
+                            }
+
+                            let mut name_tip = String::new();
+                            if let Some(a) = r.age {
+                                name_tip.push_str(&format!("{a}"));
+                            }
+                            if let Some(s) = r.sharpness {
+                                if !name_tip.is_empty() {
+                                    name_tip.push_str(" · ");
+                                }
+                                name_tip.push_str(&format!("{s:.0}%"));
+                            }
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(name_w, 22.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.set_min_width(name_w);
+                                    ui.set_max_width(name_w);
+                                    let name_lbl = ui.add(egui::Label::new(theme::label_strong(&r.name)).truncate());
+                                    if !name_tip.is_empty() {
+                                        name_lbl.on_hover_text(name_tip);
+                                    }
+                                },
+                            );
+
+                            if show_pos {
+                                if let Some(pos) = r.position.filter(|p| !p.is_empty()) {
+                                    theme::pill(ui, pos, theme::ACCENT);
+                                } else {
+                                    ui.label("");
+                                }
+                            }
+
+                            if show_cond {
+                                if let Some(c) = r.condition {
+                                    let cond_col = if c >= 85.0 {
+                                        theme::SUCCESS
+                                    } else if c >= 72.0 {
+                                        theme::WARNING
+                                    } else {
+                                        theme::DANGER
+                                    };
+                                    theme::pill(ui, &format!("{c:.0}%"), cond_col);
+                                } else {
+                                    ui.label(theme::faint("—"));
+                                }
+                            }
+
+                            if show_risk {
+                                if r.injured {
+                                    theme::pill(ui, t!("BLESSURE", "INJURED", "SAKAT"), theme::DANGER);
+                                } else if r.rest_match_warning {
+                                    theme::pill(ui, t!("RUST", "REST", "DİNLENDİR"), theme::WARNING);
+                                } else {
+                                    ui.label(theme::faint("—"));
+                                }
+                            }
+
+                            if show_tactical {
+                                if let Some(ov) = r.tactical_overall {
+                                    let resp = ui
+                                        .horizontal(|ui| {
+                                            theme::pill(ui, &format!("{ov:.0}"), theme::rgb(level_color(ov)));
+                                        })
+                                        .response;
+                                    if let Some(det) = &r.tactical_detail {
+                                        resp.on_hover_text(det);
+                                    }
+                                } else {
+                                    ui.label(theme::faint("—"));
+                                }
+                            }
+
+                            if show_intensity {
+                                if let Some(lvl) = r.intensity_rec {
+                                    let resp = ui
+                                        .horizontal(|ui| {
+                                            theme::pill(ui, lvl.short_label(), lvl.color());
+                                            match r.intensity_cur {
+                                                Some(cur) if cur == lvl => {
+                                                    ui.label(theme::ic(icon::CHECK_CIRCLE).color(theme::SUCCESS).size(13.0))
+                                                        .on_hover_text(t!("Actief in FM", "Active in FM", "FM'de aktif"));
+                                                }
+                                                Some(cur) => {
+                                                    ui.label(theme::faint(format!("FM: {}", cur.short_label())))
+                                                        .on_hover_text(t!("Huidige waarde in FM", "Current value in FM", "FM'deki mevcut değer"));
+                                                }
+                                                None => fm_unknown(ui),
+                                            }
+                                        })
+                                        .response;
+                                    if let Some(why) = &r.intensity_reason {
+                                        resp.on_hover_text(why);
+                                    }
+                                } else {
+                                    ui.label(theme::faint("—"));
+                                }
+                            }
+
+                            if show_focus {
+                                if let Some(fc) = r.focus_rec {
+                                    let resp = ui
+                                        .horizontal(|ui| {
+                                            theme::pill(ui, fc.label(), theme::INFO);
+                                            if r.focus_active {
+                                                ui.label(theme::ic(icon::CHECK_CIRCLE).color(theme::SUCCESS).size(13.0))
+                                                    .on_hover_text(t!("✓ Gezet", "✓ Set", "✓ Seçildi"));
+                                            } else if let Some(cur) = &r.focus_cur_name {
+                                                ui.label(theme::faint(format!("FM: {cur}")))
+                                                    .on_hover_text(t!("Huidige waarde in FM", "Current value in FM", "FM'deki mevcut değer"));
+                                            } else {
+                                                fm_unknown(ui);
+                                            }
+                                        })
+                                        .response;
+                                    let base_tip = r.focus_reason.as_deref().or(r.focus_weak_attrs.as_deref());
+                                    match (base_tip, &r.focus_cur_name) {
+                                        (Some(tip), Some(cur)) => {
+                                            resp.on_hover_text(format!("{tip}\nFM: {cur}"));
+                                        }
+                                        (Some(tip), None) => {
+                                            resp.on_hover_text(tip);
+                                        }
+                                        (None, Some(cur)) => {
+                                            resp.on_hover_text(format!("FM: {cur}"));
+                                        }
+                                        (None, None) => {}
+                                    }
+                                } else if let Some(cur) = &r.focus_cur_name {
+                                    theme::pill(ui, cur, theme::TEXT_FAINT);
+                                } else {
+                                    ui.label(theme::faint("—"));
+                                }
+                            }
+
+                            ui.end_row();
+                        }
+                    });
+            });
         }
     });
 
