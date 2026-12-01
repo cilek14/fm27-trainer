@@ -312,7 +312,7 @@ pub fn render(
     ui: &mut Ui,
     eff: &Effectiveness,
     has_data: bool,
-    last_read_hhmm: Option<&str>,
+    last_read: Option<&str>,
     diff: Option<HistoryDiff>,
     planner_settings: &PlannerSettings,
     live: &LiveState,
@@ -415,7 +415,7 @@ pub fn render(
                 .club_name()
                 .unwrap_or_else(|| t!("Verbonden met FM27", "Connected to FM27", "FM27 bağlı").to_string());
             ui.label(theme::dim(conn_lbl));
-            if let Some(hhmm) = last_read_hhmm {
+            if let Some(hhmm) = last_read {
                 ui.label(theme::faint("·"));
                 ui.label(theme::dim(t!(
                     format!("Laatst gelezen {hhmm}"),

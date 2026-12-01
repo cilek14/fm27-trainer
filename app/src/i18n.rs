@@ -245,9 +245,76 @@ pub fn date_short(d: chrono::NaiveDate) -> String {
     }
 }
 
+/// "Son okuma" zamanı: bugünse yalnızca "21:39", değilse "29 Kas 21:39".
+pub fn read_time(at: chrono::NaiveDateTime, now: chrono::NaiveDateTime) -> String {
+    let hm = at.format("%H:%M");
+    if at.date() == now.date() {
+        hm.to_string()
+    } else {
+        format!("{} {hm}", date_short(at.date()))
+    }
+}
+
+/// Kaynak metninin sonundaki okuma zamanı ("29-11 21:39" ya da "29-11-2026 21:39", ardından
+/// isteğe bağlı " *"). Yıl yoksa: `now`'ın yılı; gelecekte kalırsa bir önceki yıl.
+/// Dönüş: zamanın metindeki başlangıcı ve zamanın kendisi.
+pub fn parse_read_time(source: &str, now: chrono::NaiveDateTime) -> Option<(usize, chrono::NaiveDateTime)> {
+    use chrono::{Datelike, NaiveDate, NaiveTime};
+    let core = source.trim_end().trim_end_matches('*').trim_end();
+    let (head, time_s) = core.rsplit_once(' ')?;
+    let date_s = head.rsplit(' ').next()?;
+    let start = head.len() - date_s.len();
+    let time = NaiveTime::parse_from_str(time_s, "%H:%M").ok()?;
+    let mut parts = date_s.split('-');
+    let d: u32 = parts.next()?.parse().ok()?;
+    let m: u32 = parts.next()?.parse().ok()?;
+    let explicit_year: Option<i32> = match parts.next() {
+        Some(y) => Some(y.parse().ok()?),
+        None => None,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    let at = match explicit_year {
+        Some(y) => NaiveDate::from_ymd_opt(y, m, d)?.and_time(time),
+        None => {
+            let this = NaiveDate::from_ymd_opt(now.year(), m, d).map(|x| x.and_time(time));
+            match this {
+                Some(t) if t <= now + chrono::Duration::days(1) => t,
+                _ => NaiveDate::from_ymd_opt(now.year() - 1, m, d)?.and_time(time),
+            }
+        }
+    };
+    Some((start, at))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_time_today_other_day_and_year_boundary() {
+        use chrono::NaiveDate;
+        set(Lang::Tr);
+        let now = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap().and_hms_opt(10, 0, 0).unwrap();
+        let (i, at) = parse_read_time("FM27 · 01-12 09:15", now).unwrap();
+        assert_eq!(&"FM27 · 01-12 09:15"[i..], "01-12 09:15");
+        assert_eq!(read_time(at, now), "09:15");
+        let (_, at) = parse_read_time("FM27 · 29-11 21:39 *", now).unwrap();
+        assert_eq!(read_time(at, now), "29 Kas 21:39");
+        set(Lang::En);
+        assert_eq!(read_time(at, now), "Nov 29 21:39");
+        // yıl sınırı: 1 Ocak'ta 31-12 okuması geçen yıla aittir
+        let jan = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap().and_hms_opt(8, 0, 0).unwrap();
+        let (_, at) = parse_read_time("FM27 · 31-12 23:50", jan).unwrap();
+        assert_eq!(at.date(), NaiveDate::from_ymd_opt(2026, 12, 31).unwrap());
+        set(Lang::Tr);
+        assert_eq!(read_time(at, jan), "31 Ara 23:50");
+        let (_, at) = parse_read_time("FM27 · 31-12-2026 23:50", jan).unwrap();
+        assert_eq!(read_time(at, jan), "31 Ara 23:50");
+        assert!(parse_read_time("FM27 BepInEx", now).is_none());
+        assert!(parse_read_time("Demo", now).is_none());
+    }
 
     #[test]
     fn plural_forms_map_to_table_keys() {

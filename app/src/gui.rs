@@ -465,7 +465,7 @@ fn read_bepinex_dump_for(squad_rids: &std::collections::HashSet<u32>) -> Option<
     if found < 8 {
         return None;
     }
-    let when = chrono::Local::now().format("%d-%m %H:%M");
+    let when = chrono::Local::now().format("%d-%m-%Y %H:%M");
     eff.source = format!("FM27 · {when}");
     let complete = comp_found == 4 && found == 17;
     Some((eff, updated, complete))
@@ -1078,14 +1078,22 @@ impl App {
         !self.eff.source.is_empty()
     }
 
-    fn last_read_hhmm(&self) -> Option<&str> {
-        let s = self.eff.source.trim().trim_end_matches('*').trim();
-        let tok = s.split_whitespace().last()?;
-        let b = tok.as_bytes();
-        if b.len() == 5 && b[2] == b':' && b[0].is_ascii_digit() && b[1].is_ascii_digit() && b[3].is_ascii_digit() && b[4].is_ascii_digit() {
-            Some(tok)
-        } else {
-            None
+    /// "Son okuma" için kısa zaman: bugünse "21:39", değilse "29 Kas 21:39".
+    fn last_read_short(&self) -> Option<String> {
+        let now = chrono::Local::now().naive_local();
+        i18n::parse_read_time(&self.eff.source, now).map(|(_, at)| i18n::read_time(at, now))
+    }
+
+    /// Kaynak metni, sondaki zamanı `last_read_short` biçiminde ("FM27 · 29 Kas 21:39").
+    fn source_display(&self) -> String {
+        let now = chrono::Local::now().naive_local();
+        let src = &self.eff.source;
+        match i18n::parse_read_time(src, now) {
+            Some((i, at)) => {
+                let star = if src.trim_end().ends_with('*') { " *" } else { "" };
+                format!("{}{}{star}", &src[..i], i18n::read_time(at, now))
+            }
+            None => src.clone(),
         }
     }
 
@@ -1192,7 +1200,7 @@ impl App {
                         self.auto_note = t!(format!("bijgewerkt ({})", chrono::Local::now().format("%H:%M:%S")), format!("updated ({})", chrono::Local::now().format("%H:%M:%S"))).to_string();
                     }
                     let src_is_screen = src == t!("FM27-scherm", "FM27 screen");
-                    let when = chrono::Local::now().format("%d-%m %H:%M");
+                    let when = chrono::Local::now().format("%d-%m-%Y %H:%M");
                     self.eff = a.to_effectiveness(&format!("{src} · {when}"));
                     // spel-datum erbij, zodat de app weet hoe oud de meting in speltijd is
                     if let Some(gd) = game_date {
@@ -1395,13 +1403,13 @@ impl App {
                                 } else {
                                     (theme::TEXT_FAINT, t!("Niet verbonden", "Not connected").to_string())
                                 };
-                                let hhmm = if compact { None } else { self.last_read_hhmm().map(str::to_string) };
+                                let hhmm = if compact { None } else { self.last_read_short() };
                                 let resp = theme::status_pill(ui, c, &txt, hhmm.as_deref());
                                 if self.has_data() {
                                     resp.on_hover_text(t!(
-                                        format!("Laatste meting: {}", self.eff.source),
-                                        format!("Last reading: {}", self.eff.source),
-                                        format!("Son okuma: {}", self.eff.source)
+                                        format!("Laatste meting: {}", self.source_display()),
+                                        format!("Last reading: {}", self.source_display()),
+                                        format!("Son okuma: {}", self.source_display())
                                     ));
                                 }
 
@@ -1872,7 +1880,7 @@ impl App {
     fn page_overview(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let has_data = self.has_data();
         let subtitle = if has_data {
-            t!(format!("Laatst uitgelezen: {}", self.eff.source), format!("Last read: {}", self.eff.source))
+            t!(format!("Laatst uitgelezen: {}", self.source_display()), format!("Last read: {}", self.source_display()))
         } else {
             t!("Open in FM27 de Breakdown van Tactical Effectiveness en lees hem uit.", "Open the Tactical Effectiveness Breakdown in FM27 and read it.").to_string()
         };
@@ -4191,7 +4199,7 @@ impl eframe::App for App {
                             Page::Home => {
                                 let hkey = self.club_history_key();
                                 let diff = self.history.previous_diff(&hkey, &self.eff);
-                                let hhmm = self.last_read_hhmm().map(str::to_string);
+                                let hhmm = self.last_read_short();
                                 let has_data = self.has_data();
                                 // veri varken istenen kart en üstte (eski kurulum akışının yeri)
                                 if has_data && self.show_setup {
