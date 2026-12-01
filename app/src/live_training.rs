@@ -154,11 +154,11 @@ pub(crate) fn classify_week_kind(
 /// meeschuift in plaats van elke week dezelfde drie gebieden te trainen. Rustweken ("Full Week of
 /// Rest") blijven van FM.
 pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &HashSet<NaiveDate>) -> Result<Outcome> {
-    let data = agent::request(json!({"cmd": "training_weeks"})).context("training calendar")?;
-    let today = fm_date(&data["today"]).context("game date")?;
+    let data = agent::request(json!({"cmd": "training_weeks"})).with_context(|| crate::t!("trainingskalender", "training calendar", "antrenman takvimi"))?;
+    let today = fm_date(&data["today"]).with_context(|| crate::t!("speldatum", "game date", "oyun tarihi"))?;
     let raw_weeks: Vec<(NaiveDate, Vec<[u16; 3]>, String)> = data["weeks"]
         .as_array()
-        .context("weeks")?
+        .with_context(|| crate::t!("weken", "weeks", "haftalar"))?
         .iter()
         .filter_map(|w| Some((fm_date(&w["start"])?, codes(&w["days"]), w["addr"].as_str().unwrap_or("").to_string())))
         .filter(|(_, d, _)| d.len() == 7)

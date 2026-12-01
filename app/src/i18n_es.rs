@@ -90,7 +90,7 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "Everything already follows the plan." => "Todo sigue ya el plan.",
         "Export & open" => "Exportar y abrir",
         "FM27 Training Assistant is free and stays free. If you want to give something back for the work, you can donate. Every feature works without it." => "FM27 Training Assistant es gratis y seguirá siéndolo. Si quieres apoyar el proyecto puedes invitar a un café; todas las funciones son gratuitas.",
-        "On an FM build the app does not know (after an FM update, or Epic for example) it writes training only after checking the calendar structure and the old value of every day; if a step fails, everything is rolled back. Turn this on only if the app reports that the calendar could not be checked. Back up your save first." => "En una versión de FM que la app no conoce (tras una actualización de FM o, por ejemplo, Epic) solo escribe el entrenamiento después de comprobar la estructura del calendario y el valor anterior de cada día; si un paso falla, se revierte todo. Actívalo solo si la app indica que no pudo comprobar el calendario. Haz antes una copia de tu partida.",
+        "On an FM build the app does not know (after an FM update, for example) it only reads and plans: nothing is written to FM until this is on. Once on, each week is written only after checking the calendar structure and the old value of every day; a failed week is rolled back and writing stops there, weeks already written stay. Stays on until you turn it off. Back up your save first." => "En una versión de FM que la app no conoce (por ejemplo, tras una actualización de FM) solo lee y planifica: no se escribe nada en FM hasta que actives esto. Después, cada semana solo se escribe tras comprobar la estructura del calendario y el valor anterior de cada día; si una semana falla, se revierte y la escritura se detiene ahí, las semanas ya escritas se mantienen. Sigue activo hasta que lo desactives. Haz antes una copia de tu partida.",
         "FM27 is already running. Load your save; the app connects automatically." => "FM27 ya está abierto. Carga tu partida; la app se conecta automáticamente.",
         "FM27 is already running. Save your game, quit FM27 and try again." => "FM27 ya está abierto. Guarda la partida, cierra FM27 e inténtalo de nuevo.",
         "FM27 is starting through Steam. Load your save; the app connects automatically." => "FM27 se está iniciando por Steam. Carga tu partida; la conexión es automática.",
@@ -142,7 +142,8 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "League on" => "Liga el",
         "Less rest" => "Menos descanso",
         "Less suited to current role; check Tactics tab for a better-fitting role." => "Menos apto para el rol actual; revisa la pestaña Tácticas para un rol mejor.",
-        "Launch FM27 via Steam, Game Pass or Epic." => "Inicia FM27 mediante Steam, Game Pass o Epic.",
+        "Start FM27 (Steam or Game Pass)." => "Inicia FM27 (Steam o Game Pass).",
+        "The game plugin reads the data without a screen in FM27. Click to read now." => "El plugin del juego lee los datos sin abrir ninguna pantalla en FM27. Haz clic para leer ahora.",
         "Launch FM27 with the module via Steam." => "Inicia FM27 con el módulo mediante Steam.",
         "Live connection is unavailable on this system; reading and planning still work." => "Conexión en vivo no disponible en este sistema; lectura y planificación siguen funcionando.",
         "Live features are not available on this system." => "Las funciones en vivo no están disponibles en este sistema.",
@@ -289,7 +290,6 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "Team Bonding below Relationships (%)" => "Cohesión de equipo bajo Relaciones (%)",
         "The FM window is not visible. Bring FM into view (with the Breakdown open) and read again." => "La ventana de FM no es visible. Trae FM al frente y vuelve a leer.",
         "The day after a match gets a tactical session after Recovery." => "El día después del partido añade una sesión táctica tras Recuperación.",
-        "The regular plan." => "El plan equilibrado estándar.",
         "The way to spread your available players over the eleven places with the highest total fit. Injured and suspended players are left out." => "Distribuye a los jugadores disponibles en los once puestos con mayor encaje total (excluye lesionados y sancionados).",
         "This FM build has not been verified with FM27 Trainer yet: read-only. Check that club and squad match FM; you can allow changes in Settings." => "Esta versión de FM27 aún no está verificada: solo lectura. Si club y plantilla coinciden con FM, permite los cambios en Ajustes.",
         "This FM build is tested." => "Esta versión de FM está probada.",
@@ -310,9 +310,9 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "Tue (CL)" => "Mar (CL)",
         "Understanding" => "Comprensión",
         "Untested FM build: changes allowed." => "Versión FM no probada: cambios permitidos.",
-        "Untested FM build: the calendar is checked on every write." => "Versión FM no probada: el calendario se comprueba en cada escritura.",
+        "Untested FM build: read and plan only; nothing is written until this is on." => "Versión FM no probada: solo lectura y planificación; no se escribe nada hasta activar esto.",
         "Untested FM build" => "Versión FM no probada",
-        "This FM build is not in the list of measured builds. Training is only written when the calendar structure and the old value of every day check out; otherwise nothing is changed." => "Esta versión de FM no está en la lista de versiones medidas. El entrenamiento solo se escribe si la estructura del calendario y el valor anterior de cada día son correctos; si no, no se cambia nada.",
+        "This FM build is not in the list of measured builds: the app only reads and plans. Nothing is written to FM until you allow it in Settings → FM connection." => "Esta versión de FM no está en la lista de versiones medidas: la app solo lee y planifica. No se escribe nada en FM hasta que lo permitas en Ajustes → Conexión con FM.",
         "Up to date" => "Actualizado",
         "Version & Updates" => "Versión y actualizaciones",
         "Weakest place" => "Puesto más flojo",
@@ -400,7 +400,7 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "Auto rest threshold" => "Umbral de descanso auto",
         "Auto-scales on wide screens · Ctrl + / − / 0" => "Escala auto en pantallas anchas · Ctrl + / − / 0",
         "Automatic updates" => "Actualizaciones automáticas",
-        "Back up your save first. Applies to this session only." => "Haz copia de seguridad primero. Solo para esta sesión.",
+        "Back up your save first" => "Haz antes una copia de tu partida",
         "Checks GitHub Releases on launch" => "Comprueba GitHub Releases al iniciar",
         "Checks GitHub Releases on launch, downloads the latest package and restarts automatically" => "Comprueba GitHub Releases al iniciar, descarga el último paquete y reinicia",
         "Contains settings.json and recent diagnostic files" => "Contiene settings.json y archivos de diagnóstico",
@@ -437,7 +437,6 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "Attribute" => "Atributo",
         "Automatic installation is not supported on this platform." => "La instalación automática no es compatible con este sistema.",
         "Balance" => "Equilibrio",
-        "Buy Me a Coffee · Support" => "Buy Me a Coffee · Apoyar",
         "Command of Area" => "Mando en el área",
         "Composure" => "Serenidad",
         "Concentration" => "Concentración",
@@ -502,7 +501,7 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "Anticipation" => "Anticipación",
         "Connect to FM27 to apply this plan" => "Conéctate a FM27 para aplicar este plan",
         "Let's get started" => "Empecemos",
-        "Complete these 3 steps to load your real FM27 data and generate your first tailored weekly plan." => "Completa estos 3 pasos para cargar tus datos reales de FM27 y generar tu primer plan semanal.",
+        "Follow these steps to read your real FM27 data and plan your first tailored week." => "Sigue estos pasos para leer tus datos reales de FM27 y planificar tu primera semana a medida.",
         "No team analysis data yet" => "Aún no hay datos de análisis del equipo",
         "Open the Tactical Effectiveness Breakdown in FM27 to read all 4 components and 17 factors." => "Abre el desglose de Eficacia Táctica en FM27 para leer los 4 componentes y los 17 factores.",
         "Sample plan · updates once real data is read" => "Plan de ejemplo · se actualiza al leer datos reales",
@@ -515,11 +514,14 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "In possession" => "Con balón",
         "Out of possession" => "Sin balón",
         "Full week of rest" => "Semana de descanso",
+        "training calendar" => "calendario de entrenamiento",
+        "game date" => "fecha de juego",
         _ => en,
     }
 }
 
 pub fn translate_dynamic(en: String) -> String {
+    let en = crate::i18n::plural_key(en);
     if en == "your eleven is already the best" {
         return "tu once ya es el mejor".into();
     }

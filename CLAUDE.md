@@ -49,9 +49,11 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
 - Windows release exe'sinin konsolu yoktur; CLI için debug build ya da `agent-serve` kullan.
 - Ekran görüntüsü: `FM27_LANG=tr FM27_WINDOW=1320x880 FM27_PAGE=<home|overview|calendar|players|tactics|settings>
   FM27_SNAPSHOT=<png>`. `FM27_SNAPSHOT` açıkken uygulama FM'ye hiçbir şey yazmaz. Demo verisi:
-  `FM27_DEMO_TEAMS`, `FM27_TEAMS_JSON`, `FM27_TACTICS_JSON`.
+  `FM27_DEMO_TEAMS`, `FM27_DEMO_SQUAD` (30 oyunculuk örnek kadro, Oyuncular sayfası), `FM27_TEAMS_JSON`,
+  `FM27_TACTICS_JSON`. Takım: `FM27_TEAM=first` (A takım) ya da `FM27_TEAM=<n>`
+  (takım listesindeki indeks); kalıcı seçim `%APPDATA%\FM27 Trainer\settings.json` → `training_team` (`null` = A takım).
 - Sürüm: `docs/RELEASING.md` (sürümü `app/` ve `agent/` Cargo.toml'da artır, `v*` etiketi → GitHub Actions
-  Windows zip + macOS DMG + SHA256SUMS; köprü DLL'i elle yüklenir). Etiket/release yalnızca kullanıcı isterse.
+  Windows zip + macOS DMG + SHA256SUMS; köprü DLL'i release'e elle yüklenmez: exe'ye gömülüdür (`app/src/bridge_install.rs`, `bridge/dist/`); `bridge/` değişirse `pwsh tools/build-bridge.ps1` ile yeniden derle ve etiketten önce commit'le). Etiket/release yalnızca kullanıcı isterse.
 
 ## Fork ölçümleri
 

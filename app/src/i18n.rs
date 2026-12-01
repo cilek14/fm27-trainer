@@ -160,6 +160,33 @@ macro_rules! t {
     };
 }
 
+/// Sayıya göre tekil/çoğul biçim (NL/EN; Türkçede sayıdan sonra isim tekil kalır).
+pub fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
+    if n == 1 { one } else { many }
+}
+
+/// İngilizce tekil/çoğul biçimleri DE/FR/IT/ES tablolarının anahtar biçimine çevirir
+/// ("1 match" / "2 matches" → "… match(es)", "1 day restored" → "1 days restored").
+pub fn plural_key(en: String) -> String {
+    const RULES: [(&str, &str); 7] = [
+        (" matches this week", " match(es) this week"),
+        (" matches", " match(es)"),
+        (" match", " match(es)"),
+        (" day differs from your plan", " days differ from your plan"),
+        (" day restored", " days restored"),
+        (" day written into FM.", " days written into FM."),
+        (" day put back on plan (FM had re-planned the week).", " days put back on plan (FM had re-planned the week)."),
+    ];
+    for (from, to) in RULES {
+        if let Some(head) = en.strip_suffix(from)
+            && head.ends_with(|c: char| c.is_ascii_digit())
+        {
+            return format!("{head}{to}");
+        }
+    }
+    en
+}
+
 /// Kısa ay adları.
 pub fn month_short(m: u32) -> &'static str {
     const NL: [&str; 12] = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
@@ -218,9 +245,90 @@ pub fn date_short(d: chrono::NaiveDate) -> String {
     }
 }
 
+/// "Son okuma" zamanı: bugünse yalnızca "21:39", değilse "29 Kas 21:39".
+pub fn read_time(at: chrono::NaiveDateTime, now: chrono::NaiveDateTime) -> String {
+    let hm = at.format("%H:%M");
+    if at.date() == now.date() {
+        hm.to_string()
+    } else {
+        format!("{} {hm}", date_short(at.date()))
+    }
+}
+
+/// Kaynak metninin sonundaki okuma zamanı ("29-11 21:39" ya da "29-11-2026 21:39", ardından
+/// isteğe bağlı " *"). Yıl yoksa: `now`'ın yılı; gelecekte kalırsa bir önceki yıl.
+/// Dönüş: zamanın metindeki başlangıcı ve zamanın kendisi.
+pub fn parse_read_time(source: &str, now: chrono::NaiveDateTime) -> Option<(usize, chrono::NaiveDateTime)> {
+    use chrono::{Datelike, NaiveDate, NaiveTime};
+    let core = source.trim_end().trim_end_matches('*').trim_end();
+    let (head, time_s) = core.rsplit_once(' ')?;
+    let date_s = head.rsplit(' ').next()?;
+    let start = head.len() - date_s.len();
+    let time = NaiveTime::parse_from_str(time_s, "%H:%M").ok()?;
+    let mut parts = date_s.split('-');
+    let d: u32 = parts.next()?.parse().ok()?;
+    let m: u32 = parts.next()?.parse().ok()?;
+    let explicit_year: Option<i32> = match parts.next() {
+        Some(y) => Some(y.parse().ok()?),
+        None => None,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    let at = match explicit_year {
+        Some(y) => NaiveDate::from_ymd_opt(y, m, d)?.and_time(time),
+        None => {
+            let this = NaiveDate::from_ymd_opt(now.year(), m, d).map(|x| x.and_time(time));
+            match this {
+                Some(t) if t <= now + chrono::Duration::days(1) => t,
+                _ => NaiveDate::from_ymd_opt(now.year() - 1, m, d)?.and_time(time),
+            }
+        }
+    };
+    Some((start, at))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_time_today_other_day_and_year_boundary() {
+        use chrono::NaiveDate;
+        set(Lang::Tr);
+        let now = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap().and_hms_opt(10, 0, 0).unwrap();
+        let (i, at) = parse_read_time("FM27 · 01-12 09:15", now).unwrap();
+        assert_eq!(&"FM27 · 01-12 09:15"[i..], "01-12 09:15");
+        assert_eq!(read_time(at, now), "09:15");
+        let (_, at) = parse_read_time("FM27 · 29-11 21:39 *", now).unwrap();
+        assert_eq!(read_time(at, now), "29 Kas 21:39");
+        set(Lang::En);
+        assert_eq!(read_time(at, now), "Nov 29 21:39");
+        // yıl sınırı: 1 Ocak'ta 31-12 okuması geçen yıla aittir
+        let jan = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap().and_hms_opt(8, 0, 0).unwrap();
+        let (_, at) = parse_read_time("FM27 · 31-12 23:50", jan).unwrap();
+        assert_eq!(at.date(), NaiveDate::from_ymd_opt(2026, 12, 31).unwrap());
+        set(Lang::Tr);
+        assert_eq!(read_time(at, jan), "31 Ara 23:50");
+        let (_, at) = parse_read_time("FM27 · 31-12-2026 23:50", jan).unwrap();
+        assert_eq!(read_time(at, jan), "31 Ara 23:50");
+        assert!(parse_read_time("FM27 BepInEx", now).is_none());
+        assert!(parse_read_time("Demo", now).is_none());
+    }
+
+    #[test]
+    fn plural_forms_map_to_table_keys() {
+        assert_eq!(plural(1, "match", "matches"), "match");
+        assert_eq!(plural(3, "match", "matches"), "matches");
+        assert_eq!(plural_key("1 match".into()), "1 match(es)");
+        assert_eq!(plural_key("2 matches".into()), "2 match(es)");
+        assert_eq!(plural_key("1 day differs from your plan".into()), "1 days differ from your plan");
+        assert_eq!(plural_key("Week of 9 Aug: 1 day written into FM.".into()), "Week of 9 Aug: 1 days written into FM.");
+        // sayı olmayan metin değişmez
+        assert_eq!(plural_key("Rematch".into()), "Rematch");
+        // DE tablosu yeni İngilizce biçimleri de çevirir
+        assert_eq!(crate::i18n_de::translate_dynamic("2 matches".into()), "2 Spiel(e)");
+    }
 
     #[test]
     fn from_locale_maps_supported_languages_and_defaults_to_english() {

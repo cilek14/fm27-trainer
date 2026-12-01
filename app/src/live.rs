@@ -172,12 +172,14 @@ fn short_result(v: &Value) -> String {
         Value::Object(m) if m.contains_key("added") => {
             let mut s = t!(
                 format!("({} spelers, {} waarden naar 100 %, {} toegevoegd", m["players"], m["items"], m["added"]),
-                format!("({} players, {} values to 100%, {} added", m["players"], m["items"], m["added"])
+                format!("({} players, {} values to 100%, {} added", m["players"], m["items"], m["added"]),
+                format!("({} oyuncu, {} değer %100'e, {} eklendi", m["players"], m["items"], m["added"])
             );
             if m.get("no_room").and_then(|v| v.as_u64()).unwrap_or(0) > 0 {
                 s += &t!(
                     format!("; bij {} spelers is de lijst vol: train een week en probeer opnieuw", m["no_room"]),
-                    format!("; {} players have a full list: train a week and try again", m["no_room"])
+                    format!("; {} players have a full list: train a week and try again", m["no_room"]),
+                    format!("; {} oyuncunun listesi dolu: bir hafta antrenman yapıp tekrar deneyin", m["no_room"])
                 );
             }
             s + ")"
@@ -192,6 +194,11 @@ fn short_result(v: &Value) -> String {
 impl LiveState {
     pub fn busy(&self) -> bool {
         self.rx.is_some() || self.train_rx.is_some()
+    }
+
+    /// Antrenman planlama/yazma işi sürüyor mu (`train_status` o sırada ilerleme mesajıdır).
+    pub fn training_busy(&self) -> bool {
+        self.train_rx.is_some()
     }
 
     /// De tactieken en de attributen van de selectie ophalen (alleen lezen).
@@ -496,13 +503,20 @@ impl LiveState {
                                     }
                                 }
                                 let date = crate::i18n::date_short(w.start);
+                                let n = w.written;
+                                let (nl_d, en_d) = (crate::i18n::plural(n, "dag", "dagen"), crate::i18n::plural(n, "day", "days"));
                                 let text = if auto {
                                     t!(
-                                        format!("Week van {date}: {} dagen teruggezet naar je plan (FM had de week opnieuw ingepland).", w.written),
-                                        format!("Week of {date}: {} days put back on plan (FM had re-planned the week).", w.written)
+                                        format!("Week van {date}: {n} {nl_d} teruggezet naar je plan (FM had de week opnieuw ingepland)."),
+                                        format!("Week of {date}: {n} {en_d} put back on plan (FM had re-planned the week)."),
+                                        format!("{date} haftası: {n} gün plana döndürüldü (FM haftayı yeniden planlamıştı).")
                                     )
                                 } else {
-                                    t!(format!("Week van {date}: {} dagen in FM gezet.", w.written), format!("Week of {date}: {} days written into FM.", w.written))
+                                    t!(
+                                        format!("Week van {date}: {n} {nl_d} in FM gezet."),
+                                        format!("Week of {date}: {n} {en_d} written into FM."),
+                                        format!("{date} haftası: {n} gün FM'ye yazıldı.")
+                                    )
                                 };
                                 self.log.insert(0, LogEntry { at: chrono::Local::now(), text, auto });
                             }
@@ -515,7 +529,14 @@ impl LiveState {
                             } else if o.written_days == 0 {
                                 t!("Alles staat al volgens plan.", "Everything already follows the plan.").into()
                             } else {
-                                t!(format!("{} dagen in FM gezet.", o.written_days), format!("{} days written into FM.", o.written_days))
+{
+                                    let n = o.written_days;
+                                    t!(
+                                        format!("{n} {} in FM gezet.", crate::i18n::plural(n, "dag", "dagen")),
+                                        format!("{n} {} written into FM.", crate::i18n::plural(n, "day", "days")),
+                                        format!("{n} gün FM'ye yazıldı.")
+                                    )
+                                }
                             };
                             self.train_error = false;
                         }

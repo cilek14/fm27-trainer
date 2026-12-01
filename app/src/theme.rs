@@ -812,7 +812,12 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
 
 /// Yatayda ortalanmış maksimum genişlikli içerik sütunu (geniş ekranlarda sola yaslanmayı önler).
 pub fn centered_column(ui: &mut Ui, max_w: f32, add: impl FnOnce(&mut Ui)) {
-    let avail = ui.available_width().max(1.0);
+    centered_column_gutter(ui, max_w, 0.0, add);
+}
+
+/// `centered_column`, sağda `gutter` px boş bırakarak (yüzen kaydırma çubuğu için).
+pub fn centered_column_gutter(ui: &mut Ui, max_w: f32, gutter: f32, add: impl FnOnce(&mut Ui)) {
+    let avail = (ui.available_width() - gutter).max(1.0);
     let w = avail.min(max_w);
     let pad = ((avail - w) * 0.5).max(0.0);
     let saved_gap = ui.spacing().item_spacing.x;
@@ -942,5 +947,138 @@ pub fn setting_row_tip(
     if divider {
         let (sep_rect, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
         ui.painter().hline(sep_rect.x_range(), sep_rect.center().y, Stroke::new(1.0_f32, mix(SURFACE, BORDER, 0.75)));
+    }
+}
+
+// ---- bildirimler (toast) ---------------------------------------------------------
+
+/// Bir bildirimin ekranda kaldığı süre (sn).
+pub const TOAST_SECS: f32 = 4.0;
+/// Aynı anda en fazla kaç bildirim görünür; fazlası en eskiden atılır.
+pub const TOAST_MAX: usize = 2;
+const TOAST_FADE: f32 = 0.35;
+
+struct Toast {
+    text: String,
+    born: std::time::Instant,
+}
+
+/// Sağ altta kısa süre görünen başarı/bilgi bildirimleri. Hata ve uyarılar kalıcı şeritte kalır.
+#[derive(Default)]
+pub struct Toasts {
+    items: std::collections::VecDeque<Toast>,
+}
+
+impl Toasts {
+    pub fn push(&mut self, text: impl Into<String>) {
+        self.push_at(text, std::time::Instant::now());
+    }
+
+    fn push_at(&mut self, text: impl Into<String>, now: std::time::Instant) {
+        let text = text.into();
+        if text.trim().is_empty() {
+            return;
+        }
+        // aynı metin zaten görünüyorsa yalnızca süresini yenile
+        self.items.retain(|t| t.text != text);
+        self.items.push_back(Toast { text, born: now });
+        while self.items.len() > TOAST_MAX {
+            self.items.pop_front();
+        }
+    }
+
+    fn prune_at(&mut self, now: std::time::Instant) {
+        self.items.retain(|t| now.saturating_duration_since(t.born).as_secs_f32() < TOAST_SECS);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Bildirimleri sağ alta çizer; görünür bildirim varken yeniden çizim ister.
+    pub fn show(&mut self, ctx: &egui::Context) {
+        let now = std::time::Instant::now();
+        self.prune_at(now);
+        if self.items.is_empty() {
+            return;
+        }
+        let mut dismiss: Option<usize> = None;
+        let mut next_repaint = TOAST_SECS;
+        egui::Area::new(egui::Id::new("fm27_toasts"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, -20.0))
+            .order(egui::Order::Foreground)
+            .interactable(true)
+            .show(ctx, |ui| {
+                ui.set_max_width(380.0);
+                for (i, t) in self.items.iter().enumerate() {
+                    let age = now.saturating_duration_since(t.born).as_secs_f32();
+                    let left = (TOAST_SECS - age).max(0.0);
+                    let fade_in = (age / 0.18).clamp(0.0, 1.0);
+                    let fade_out = (left / TOAST_FADE).clamp(0.0, 1.0);
+                    next_repaint = next_repaint.min(if left <= TOAST_FADE || fade_in < 1.0 { 0.03 } else { left - TOAST_FADE });
+                    let resp = ui
+                        .scope(|ui| {
+                            ui.set_opacity(fade_in.min(fade_out));
+                            Frame::new()
+                                .fill(SURFACE2)
+                                .stroke(Stroke::new(1.0_f32, tint(SUCCESS, 0.55)))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(Margin::symmetric(12, 9))
+                                .shadow(Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(90) })
+                                .show(ui, |ui| {
+                                    ui.set_max_width(356.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label(ic(icon::CHECK_CIRCLE).color(SUCCESS).size(15.0));
+                                        ui.add(egui::Label::new(RichText::new(&t.text).size(12.5).color(TEXT)).wrap());
+                                    });
+                                })
+                        })
+                        .response
+                        .interact(Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if resp.clicked() {
+                        dismiss = Some(i);
+                    }
+                    ui.add_space(6.0);
+                }
+            });
+        if let Some(i) = dismiss {
+            self.items.remove(i);
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f32(next_repaint.max(0.016)));
+    }
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn toast_queue_keeps_at_most_two_newest() {
+        let mut q = Toasts::default();
+        let t0 = Instant::now();
+        q.push_at("a", t0);
+        q.push_at("b", t0);
+        q.push_at("c", t0);
+        assert_eq!(q.len(), TOAST_MAX);
+        let texts: Vec<&str> = q.items.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(texts, ["b", "c"]);
+        // boş metin bildirim olmaz, aynı metin çoğalmaz
+        q.push_at("  ", t0);
+        q.push_at("c", t0);
+        assert_eq!(q.len(), 2);
+    }
+
+    #[test]
+    fn toast_expires_after_four_seconds() {
+        let mut q = Toasts::default();
+        let t0 = Instant::now();
+        q.push_at("ok", t0);
+        q.prune_at(t0 + Duration::from_millis(3900));
+        assert_eq!(q.len(), 1);
+        q.prune_at(t0 + Duration::from_millis(4000));
+        assert_eq!(q.len(), 0);
     }
 }

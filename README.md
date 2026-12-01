@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/release-v1.5.1-10b981">
+  <img alt="Version" src="https://img.shields.io/github/v/release/cilek14/fm27-trainer?color=10b981">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-13%2B%20Universal-111111?logo=apple">
   <img alt="License" src="https://img.shields.io/badge/license-GPL--3.0-blue">
@@ -114,12 +114,12 @@ On **Players** and **Tactics**, apply injury-safe individual intensity (`Protect
 
 | Store / Platform | Read data | Write training plan | Notes |
 |---|---|---|---|
-| **Steam (Windows)** | Tested | Tested | Verified offsets (`writes_tested: true` in `agent/src/game.rs`); auto read-only after new FM patches |
-| **Game Pass / Xbox app (Windows)** | Tested | Untested (read-only by default) | Live read verified; writes are not live-tested against Game Pass |
+| **Steam (Windows)** | Tested | Tested | Tested builds: `26340721`, `26385295`, `26577676`, `26797085` (`writes_tested: true` in `agent/src/game.rs`); unknown builds stay read-only until allowed |
+| **Game Pass / Xbox app (Windows)** | Tested | On (not live tested) | Live read verified. Writing on (locations from FMLibreEditor, not live tested by us) |
 | **Steam (macOS Apple Silicon)** | Tested | Tested | Verified on builds `26340721`, `26577676`, `26620374` (`26385295` untested / read-only) |
 | **Steam (macOS Intel)** | Untested | Untested (read-only by default) | All Intel builds mark `writes_tested: false` |
 
-When Football Manager receives a patch, the build is no longer in the list of measured builds. The app then locates the data itself and still keeps the training calendar on plan, but only after checking the calendar structure and the old value of every day it changes (a failed step rolls everything back); the Calendar page shows *Untested FM build*. Only if the calendar structure cannot be confirmed do you need **`Allow writes on untested FM build`** under **`Settings → FM connection`** (back up your save first).
+When Football Manager receives a patch, the build is no longer in the list of measured builds. On such an untested FM version the app can still read your data and produce a plan, but nothing is written to FM: calendar writing, auto-keep and individual intensity stay off (the Calendar page shows *Untested FM build*) until you turn on **`Allow writes on untested FM build`** under **`Settings → FM connection`** (it stays on until you turn it off; back up your save first). Once on, the app writes only after checking the calendar structure and the old value of every day it changes. The calendar is written week by week: a failed week is rolled back and writing stops there; weeks already written stay.
 
 ---
 
@@ -188,7 +188,7 @@ Versatile squad players covering secondary positions shouldn't be pushed into tr
 <details>
 <summary><strong>What happens when FM27 gets a game update?</strong></summary>
 
-If safety validation cannot confirm the calendar structure or build offsets after an update, the app drops into read-only mode automatically instead of risking an unsafe write.
+A new FM build is not in the list of measured builds, so the app treats it as untested: it still reads your data and plans, but writes nothing to FM (calendar, auto-keep, individual intensity) until you turn on **Allow writes on untested FM build** in **Settings → FM connection**. This lock applies to every unknown build, not only when a check fails. With the setting on, every write is still validated first.
 
 </details>
 
