@@ -68,7 +68,7 @@ Oluşturulan haftalık programı tek tıkla FM27 takvimine yazın ve **Otomatik 
 **Oyuncular** ve **Taktik** ekranlarında sakatlık riskini azaltan bireysel yoğunluk (`Korumacı` / `Dengeli` / `Gelişim`), oyuncunun kendi mevkisine uygun **Ek Odak** ve isteğe bağlı Topla / Topsuz taktik rolü senkronizasyonu uygulayın.
 
 <p align="center">
-  <img src="docs/images/players-tr.png" alt="Oyuncular — kondisyon, taktik darboğazı, yoğunluk ve Ek Odak önerileri" width="90%">
+  <img src="docs/images/players-tr.png" alt="Oyuncular — kondisyon, sakatlık riski, önerilen yoğunluk ve Ek Odak" width="90%">
 </p>
 
 > **v1.5.0 yenilikleri:** Genç ve rezerv takımlar (`U18/U19/U21/U23/B`) + Akademi Gelişim Modu, sezon öncesi ve kondisyon kampı yoğunluğu seçimi, bireysel yoğunluk profilleri + mevkiye özel Ek Odak + isteğe bağlı rol senkronizasyonu ve baştan yenilenen arayüz.
