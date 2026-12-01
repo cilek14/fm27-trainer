@@ -68,7 +68,7 @@ Write the generated week into FM27's calendar with one click, and enable **Auto-
 On **Players** and **Tactics**, apply injury-safe individual intensity (`Protective` / `Balanced` / `Development`), natural-position **Additional Focus**, and optional In-Possession / Out-of-Possession tactic role sync.
 
 <p align="center">
-  <img src="docs/images/players-en.png" alt="Players — condition, tactical bottlenecks, intensity, and Additional Focus" width="90%">
+  <img src="docs/images/players-en.png" alt="Players — condition, injury risk, recommended intensity, and Additional Focus" width="90%">
 </p>
 
 > **What's new in v1.5.0:** Full support for Youth & Reserve teams (`U18/U19/U21/U23/B`) with Academy Dev Mode, interactive Pre-season & fitness camp intensity choice, Individual Intensity + position-aware Additional Focus + optional tactic role sync, and a redesigned UI.
