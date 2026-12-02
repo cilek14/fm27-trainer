@@ -90,8 +90,11 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
 - **Yarı profesyonel kulüplerde kilitli slotlar**: FM'nin "Yok" gösterdiği, kullanıcının değiştiremediği slotlar
   kod 600'dür (Not Available). Uygulama (`live_training::fit_to_open_slots`) ve agent (`set_week`) bunlara yazmaz,
   600 olmayan slota da 600 yazmaz; üç slotu 600 olan gün düzenlenemez, kilitli slota düşen antrenman seansı aynı
-  haftanın açık bir antrenman günündeki Rest slotuna taşınır (yer yoksa düşer). 2 Ara 2026, kullanıcı ekranlarıyla
-  doğrulandı; canlı yazma testi yok.
+  haftanın açık bir antrenman günündeki Rest slotuna taşınır (yer yoksa düşer). **Canlı test edildi** (2 Ara 2026,
+  Steam 26797085 Windows, Maidenhead United test save'i, 12 Ağu 2026): `train --write` 26 gün yazdı, gelecekteki 17
+  adet 600 slotunun hepsi değişmedi, FM ekranında doğrulandı, takvim `set_week` ile birebir geri yüklendi. Test
+  edilmedi: kısmen kilitli maçsız gün, oyun ilerleyince kalıcılık. Açık: FM uzak haftaları açık gösterip yaklaşınca
+  bazı günleri sonradan 600 yapıyor (20/22/24 Tem: 13 Tem'de dolu, sonra Yok); o günlere önceden yazılan seanslar düşer.
 
 ## Upstream teknik notları (Hollandaca, referans)
 
