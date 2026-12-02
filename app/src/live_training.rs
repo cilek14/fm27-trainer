@@ -175,6 +175,85 @@ pub(crate) fn classify_week_kind(
     }
 }
 
+/// FM'nin takvimi: oyun tarihi ve her hafta (pazartesi, 7 gün × 3 kod, kaydın adresi).
+type RawWeek = (NaiveDate, Vec<[u16; 3]>, String);
+/// Adı ve dinlenme haftası olup olmadığı eklenmiş hafta: (pazartesi, kodlar, FM'deki program adı, dinlenme).
+type NamedWeek = (NaiveDate, Vec<[u16; 3]>, String, bool);
+
+fn fetch_weeks() -> Result<(NaiveDate, Vec<RawWeek>)> {
+    let data = agent::request(json!({"cmd": "training_weeks"})).with_context(|| crate::t!("trainingskalender", "training calendar", "antrenman takvimi"))?;
+    let today = fm_date(&data["today"]).with_context(|| crate::t!("speldatum", "game date", "oyun tarihi"))?;
+    let raw_weeks = data["weeks"]
+        .as_array()
+        .with_context(|| crate::t!("weken", "weeks", "haftalar"))?
+        .iter()
+        .filter_map(|w| Some((fm_date(&w["start"])?, codes(&w["days"]), w["addr"].as_str().unwrap_or("").to_string())))
+        .filter(|(_, d, _)| d.len() == 7)
+        .collect();
+    Ok((today, raw_weeks))
+}
+
+fn enrich(raw_weeks: Vec<RawWeek>) -> Vec<NamedWeek> {
+    raw_weeks
+        .into_iter()
+        .map(|(start, cur, addr)| {
+            let name = week_name(&addr).unwrap_or_default();
+            let rest = is_rest_week(&name, &cur);
+            (start, cur, name, rest)
+        })
+        .collect()
+}
+
+fn match_days(cur: &[[u16; 3]]) -> [bool; 7] {
+    let mut matches = [false; 7];
+    for (m, d) in matches.iter_mut().zip(cur) {
+        *m = d.contains(&500);
+    }
+    matches
+}
+
+/// Her haftanın dönemi (dinlenme haftası = `OffSeason`). Son tatilden bu yana geçen hafta sayısı takvimin
+/// tamamı üzerinden (geçmiş haftalar dahil) sayılır.
+fn classify_weeks(weeks: &[NamedWeek]) -> Vec<WeekKind> {
+    let has_holiday_in_cal = weeks.iter().any(|w| w.3);
+    let mut last_holiday_idx: Option<usize> = None;
+    weeks
+        .iter()
+        .enumerate()
+        .map(|(i, (start, cur, name, rest))| {
+            if *rest {
+                last_holiday_idx = Some(i);
+                return WeekKind::OffSeason;
+            }
+            let match_count = match_days(cur).iter().filter(|m| **m).count();
+            classify_week_kind(*start, match_count, name, last_holiday_idx.map(|h| i - h), has_holiday_in_cal)
+        })
+        .collect()
+}
+
+/// FM'nin takviminden sezon takvimi: bugünün haftasından itibaren her hafta, maç (500) olan günler
+/// işaretli; dinlenme/tatil haftaları `OffSeason`. Kura çekilmemiş kupa turları FM'de henüz yoktur.
+pub(crate) fn fixture_calendar(today: NaiveDate, weeks: &[NamedWeek]) -> Vec<CalendarWeek> {
+    let kinds = classify_weeks(weeks);
+    weeks
+        .iter()
+        .zip(kinds)
+        .filter(|((start, ..), _)| *start + Duration::days(6) >= today)
+        .map(|((start, cur, _, rest), kind)| CalendarWeek {
+            start: *start,
+            kind,
+            matches: if *rest { [false; 7] } else { match_days(cur) },
+            note: String::new(),
+        })
+        .collect()
+}
+
+/// FM'nin takvimini okuyup sezon takvimine çevirir (yalnızca okuma).
+pub fn read_fixtures() -> Result<(NaiveDate, Vec<CalendarWeek>)> {
+    let (today, raw) = fetch_weeks()?;
+    Ok((today, fixture_calendar(today, &enrich(raw))))
+}
+
 /// Plant de komende weken; schrijft ze naar FM als `write`. Met `skip` worden weken die
 /// al eerder ingepland zijn overgeslagen (automatische modus).
 ///
@@ -183,39 +262,20 @@ pub(crate) fn classify_week_kind(
 /// meeschuift in plaats van elke week dezelfde drie gebieden te trainen. Rustweken ("Full Week of
 /// Rest") blijven van FM.
 pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &HashSet<NaiveDate>, keep: &AutoKeep) -> Result<Outcome> {
-    let data = agent::request(json!({"cmd": "training_weeks"})).with_context(|| crate::t!("trainingskalender", "training calendar", "antrenman takvimi"))?;
-    let today = fm_date(&data["today"]).with_context(|| crate::t!("speldatum", "game date", "oyun tarihi"))?;
-    let raw_weeks: Vec<(NaiveDate, Vec<[u16; 3]>, String)> = data["weeks"]
-        .as_array()
-        .with_context(|| crate::t!("weken", "weeks", "haftalar"))?
-        .iter()
-        .filter_map(|w| Some((fm_date(&w["start"])?, codes(&w["days"]), w["addr"].as_str().unwrap_or("").to_string())))
-        .filter(|(_, d, _)| d.len() == 7)
-        .collect();
+    let (today, raw_weeks) = fetch_weeks()?;
     let hash = calendar_hash(today, &raw_weeks);
     if keep.unchanged_if == Some(hash) {
         return Ok(Outcome { today: Some(today), calendar_hash: hash, unchanged: true, ..Default::default() });
     }
 
-    let enriched: Vec<(NaiveDate, Vec<[u16; 3]>, String, bool)> = raw_weeks
-        .into_iter()
-        .map(|(start, cur, addr)| {
-            let name = week_name(&addr).unwrap_or_default();
-            let rest = is_rest_week(&name, &cur);
-            (start, cur, name, rest)
-        })
-        .collect();
-    let has_holiday_in_cal = enriched.iter().any(|(_, _, _, rest)| *rest);
+    let enriched = enrich(raw_weeks);
+    let kinds = classify_weeks(&enriched);
 
     let mut out = Outcome { today: Some(today), calendar_hash: hash, ..Default::default() };
     let mut proj = eff.clone();
-    let mut last_holiday_idx: Option<usize> = None;
     let mut upcoming_no: u32 = 0;
 
     for (i, (start, cur, name, rest)) in enriched.iter().enumerate() {
-        if *rest {
-            last_holiday_idx = Some(i);
-        }
         if *start + Duration::days(6) <= today {
             continue; // week is voorbij
         }
@@ -235,15 +295,10 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
             continue;
         }
         upcoming_no += 1;
-        let weeks_since_holiday = last_holiday_idx.map(|h| i - h);
-        let mut matches = [false; 7];
-        for d in 0..7 {
-            matches[d] = cur[d].contains(&500);
-        }
+        let matches = match_days(cur);
         let prev_sun = i > 0 && enriched[i - 1].1[6].contains(&500);
         let next_mon = enriched.get(i + 1).is_some_and(|w| w.1[0].contains(&500));
-        let match_count = matches.iter().filter(|m| **m).count();
-        let kind = classify_week_kind(*start, match_count, name, weeks_since_holiday, has_holiday_in_cal);
+        let kind = kinds[i];
         let cw = CalendarWeek { start: *start, kind, matches, note: String::new() };
         let plan = planner::plan_week(&cw, prev_sun, next_mon, &proj, settings, upcoming_no);
         let mut planned = cur.clone();
@@ -913,5 +968,53 @@ mod tests {
         );
         assert!(is_rest_week("Full Week of Rest", &[]));
         assert!(is_rest_week("", &[[300, 300, 300]; 7]));
+    }
+    fn wk(start: NaiveDate, days: [[u16; 3]; 7], name: &str) -> NamedWeek {
+        let cur = days.to_vec();
+        let rest = is_rest_week(name, &cur);
+        (start, cur, name.to_string(), rest)
+    }
+
+    #[test]
+    fn fixture_calendar_marks_matches_rest_and_skips_past() {
+        let d = |m, day| NaiveDate::from_ymd_opt(2027, m, day).unwrap();
+        let train = [1u16, 200, 300];
+        let mut w1 = [train; 7];
+        w1[5] = [0, 500, 0]; // geçmiş hafta, cumartesi maç
+        let mut w2 = [train; 7];
+        w2[2] = [0, 500, 0]; // bu hafta: çarşamba ve cumartesi maç
+        w2[5] = [500, 0, 0];
+        w2[4] = [402, 0, 0]; // yolculuk maç değildir
+        let w3 = [[300, 300, 300]; 7]; // dinlenme haftası
+        let mut w4 = [train; 7];
+        w4[6] = [0, 0, 500];
+        let weeks = vec![
+            wk(d(9, 6), w1, "Balanced"),
+            wk(d(9, 13), w2, "Balanced"),
+            wk(d(9, 20), w3, "Full Week of Rest"),
+            wk(d(9, 27), w4, "Balanced"),
+        ];
+        // bugün = 15 Eylül (çarşamba): ilk hafta geçmişte
+        let cal = fixture_calendar(d(9, 15), &weeks);
+        assert_eq!(cal.len(), 3);
+        assert_eq!(cal[0].start, d(9, 13));
+        assert_eq!(cal[0].matches, [false, false, true, false, false, true, false]);
+        assert_eq!(cal[0].kind, WeekKind::Season);
+        assert_eq!(cal[1].kind, WeekKind::OffSeason);
+        assert_eq!(cal[1].matches, [false; 7]);
+        assert_eq!(cal[2].matches, [false, false, false, false, false, false, true]);
+        // pazar günü hafta hâlâ bugünün haftası
+        assert_eq!(fixture_calendar(d(9, 19), &weeks)[0].start, d(9, 13));
+        assert_eq!(fixture_calendar(d(9, 20), &weeks)[0].start, d(9, 20));
+    }
+
+    #[test]
+    fn fixture_calendar_counts_weeks_since_holiday() {
+        let d = |m, day| NaiveDate::from_ymd_opt(2027, m, day).unwrap();
+        let rest = [[300, 300, 300]; 7];
+        let train = [[1u16, 200, 300]; 7];
+        let weeks = vec![wk(d(6, 21), rest, "Full Week of Rest"), wk(d(6, 28), train, ""), wk(d(7, 5), train, "")];
+        let cal = fixture_calendar(d(6, 29), &weeks);
+        assert_eq!(cal.iter().map(|w| w.kind).collect::<Vec<_>>(), vec![WeekKind::PreSeasonEarly, WeekKind::PreSeasonEarly]);
     }
 }
