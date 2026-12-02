@@ -105,6 +105,16 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
   tabanı: planlayıcı haftaya kondisyon (302/303/304/322) koyduysa son hâlde en az biri kalır; kilitli güne düşmüşse
   önce o yerleşir (Rest slotu, yoksa en az önemli kondisyon dışı antrenman seansının yeri), haftanın son kondisyon
   seansı hiçbir seansla değiştirilmez.
+- **FM'nin haftalık yeniden kurulumu ve otomatik koruma** (2 Ara 2026, Steam 26797085 Windows, Maidenhead test save'i,
+  19→26 Ağu 2026, uygulama kapalı, 0,4 sn'de bir salt okuma): FM antrenman takvimini haftada bir kez, **pazar günü
+  (pazartesiye geçmeden ~6 sn önce)** yeniden kurar: başlayan haftayı ve sonrakini; sonraki haftanın 600 kilitlerini o
+  an koyar. Diğer günler seanslara dokunmaz; ≥ 1 gün önceden yazılan plan korunup işlendi. Bu yüzden otomatik koruma
+  (`live.rs`, `auto_interval`) oyun tarihi pazarken 1 sn'de bir, tarih değişince hemen, diğer günler 8 sn'de bir
+  çalışır (arayüz o sırada 500 ms'de bir yenilenir, `fast_auto`). Takvim bloğu agent'ta önbellekte
+  (`State.training_block`), tekrar okumada heap taraması yok. Ayrıca FM, yazmadan sonraki ilk gün geçişinde planlanan
+  her Recovery'yi (301) Rest'e (300) çevirdi (7 gelecek gün, nedeni bilinmiyor); ping-pong olmasın diye FM'de 300 olan
+  slotta planlanan 301 kabul edilir (`keep_fm_rest_for_recovery`, yalnızca bu çift, tüm kulüplerde). Hızlı modun
+  pazar yeniden kurulumunu tarih dönmeden yakaladığı canlı test edilmedi.
 
 ## Upstream teknik notları (Hollandaca, referans)
 
