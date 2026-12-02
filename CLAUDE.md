@@ -100,7 +100,11 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
   sırasıyla (`session_rank`: en zayıf taktik alan, sonra maç hazırlığı, gelişim, kondisyon) önce antrenman/maç öncesi
   günlerin Rest slotlarına, yer yoksa daha az önemli bir seansın yerine konur; 600'lü haftalarda Tactical Area
   ilerleme tahmini yalnızca takvime gerçekten giren seanslardan hesaplanır. 600 olmayan (profesyonel) kulüplerde
-  davranış değişmedi. Canlı test edilmedi.
+  davranış değişmedi. Canlı test edilmedi. Dağıtımda eşit önceliklilerden haftada henüz olmayan taktik alan, zaten
+  bulunandan önce yerleşir (sıra: kademe, haftada var mı, açık; canlı vaka 24 Ağu: LoE iki kez, IPS yok). Kondisyon
+  tabanı: planlayıcı haftaya kondisyon (302/303/304/322) koyduysa son hâlde en az biri kalır; kilitli güne düşmüşse
+  önce o yerleşir (Rest slotu, yoksa en az önemli kondisyon dışı antrenman seansının yeri), haftanın son kondisyon
+  seansı hiçbir seansla değiştirilmez.
 
 ## Upstream teknik notları (Hollandaca, referans)
 

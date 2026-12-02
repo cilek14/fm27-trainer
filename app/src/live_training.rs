@@ -325,6 +325,9 @@ pub(crate) fn fit_to_open_slots(
     use planner::DayRole;
     let n = 7.min(cur.len()).min(planned.len());
     let is_training = |c: u16| !matches!(c, 300 | 301 | 320 | 321 | 402 | 500 | 600);
+    let is_cond = |c: u16| matches!(c, 302 | 303 | 304 | 322);
+    // planlayıcı bu hafta kondisyon seansı koymuş muydu (kilitli slotlara düşenler dahil)?
+    let had_cond = (0..n).any(|d| editable[d] && planned[d].iter().any(|c| is_cond(*c)));
     let mut displaced = Vec::new();
     for d in 0..n {
         for s in 0..3 {
@@ -344,14 +347,32 @@ pub(crate) fn fit_to_open_slots(
         return;
     }
     let cmp = |a: &u16, b: &u16| rank(*a).partial_cmp(&rank(*b)).unwrap_or(std::cmp::Ordering::Equal);
-    displaced.sort_by(cmp);
     let max_per_week = |c: u16| -> usize {
         model::session_by_code(c)
             .and_then(|n| model::SESSIONS.iter().find(|s| s.name == n))
             .map_or(usize::MAX, |s| s.max_per_week.max(0) as usize)
     };
     let open = |d: usize, s: usize| editable[d] && cur[d][s] != 600;
-    for code in displaced {
+    let cond_count = |planned: &[[u16; 3]]| planned.iter().flatten().filter(|c| is_cond(**c)).count();
+    while !displaced.is_empty() {
+        // Kondisyon tabanı: haftada kondisyon kalmadıysa önce o yerleşir; yoksa sıra (kademe, haftada zaten
+        // var mı, açık) ile: haftada henüz olmayan taktik alan, tekrarlanandan önce gelir.
+        let force_cond = had_cond && cond_count(planned) == 0;
+        let idx = if force_cond { displaced.iter().position(|c| is_cond(*c)) } else { None };
+        let forced = idx.is_some();
+        let idx = idx.unwrap_or_else(|| {
+            let key = |c: u16| {
+                let (tier, need) = rank(c);
+                let present = (0..=7).contains(&c) && planned.iter().flatten().any(|x| *x == c);
+                (tier, present as u8, need)
+            };
+            (0..displaced.len())
+                .min_by(|&i, &j| {
+                    key(displaced[i]).partial_cmp(&key(displaced[j])).unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .unwrap_or(0)
+        });
+        let code = displaced.remove(idx);
         let used = planned.iter().flatten().filter(|c| **c == code).count();
         if used >= max_per_week(code) {
             continue;
@@ -365,12 +386,15 @@ pub(crate) fn fit_to_open_slots(
             })
         };
         let spot = free(DayRole::Training, planned).or_else(|| free(DayRole::PreMatch, planned)).or_else(|| {
-            // en az önemli seansın yeri, yalnızca yerine konan daha önemliyse
+            // en az önemli seansın yeri; kondisyon tabanı için koşulsuz, aksi halde yalnızca daha önemliyse.
+            // Haftadaki son kondisyon seansı asla yerinden edilmez.
+            let cond_total = cond_count(planned);
             (0..n)
                 .filter(|&d| roles.get(d) == Some(&DayRole::Training) && !planned[d].contains(&code))
                 .flat_map(|d| (0..3).map(move |s| (d, s)))
                 .filter(|&(d, s)| open(d, s) && is_training(planned[d][s]))
-                .filter(|&(d, s)| cmp(&code, &planned[d][s]) == std::cmp::Ordering::Less)
+                .filter(|&(d, s)| !(is_cond(planned[d][s]) && cond_total <= 1))
+                .filter(|&(d, s)| (forced && !is_cond(planned[d][s])) || cmp(&code, &planned[d][s]) == std::cmp::Ordering::Less)
                 .max_by(|a, b| cmp(&planned[a.0][a.1], &planned[b.0][b.1]))
         });
         if let Some((d, s)) = spot {
@@ -561,6 +585,107 @@ mod tests {
         let rank = |c: u16| session_rank(c, &eff, &settings);
         fit_to_open_slots(&cur, &mut planned, &mut ed, &roles, &rank);
         assert!(planned[1].contains(&2), "zayıf alan (CC) yer alır: {:?}", planned[1]);
+    }
+
+    #[test]
+    fn missing_area_is_preferred_over_repeating_one() {
+        // Sal/Per iki açık gün, tek boş slot: LoE (4) iki kez kilitli slotlarda, IPS (3) de; ikisi aynı kademe
+        let mut cur = vec![[300, 300, 300]; 7];
+        cur[0] = [600, 600, 600];
+        cur[1] = [600, 600, 600];
+        let mut planned = cur.clone();
+        planned[0] = [4, 3, 600];
+        planned[1] = [4, 600, 600];
+        planned[2] = [0, 300, 300];
+        planned[3] = [1, 300, 300];
+        let mut ed = [true; 7];
+        let mut roles = [DayRole::Recovery; 7];
+        roles[2] = T;
+        roles[3] = T;
+        // yalnızca iki boş slot bırak
+        planned[2] = [0, 5, 6];
+        planned[3] = [1, 300, 300];
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &roles, &flat);
+        let all: Vec<u16> = planned.iter().flatten().copied().collect();
+        assert!(all.contains(&4) && all.contains(&3), "LoE ve IPS ikisi de: {planned:?}");
+        assert_eq!(all.iter().filter(|c| **c == 4).count(), 1, "LoE tekrarlanmaz: {planned:?}");
+    }
+
+    #[test]
+    fn live_case_24_aug_does_not_repeat_loe() {
+        // Salı [2,1,400], Perşembe [6,5,4] açık; kilitli günlerden 4,7,0,3 düşer (eşit öncelik)
+        let mut cur = vec![[300, 300, 300]; 7];
+        cur[0] = [600, 600, 600];
+        cur[1] = [600, 600, 600];
+        let mut planned = cur.clone();
+        planned[0] = [4, 7, 0];
+        planned[1] = [3, 600, 600];
+        planned[2] = [2, 1, 400];
+        planned[4] = [6, 5, 4];
+        let mut ed = [true; 7];
+        let mut roles = [DayRole::Recovery; 7];
+        roles[2] = T;
+        roles[4] = T;
+        let rank = |c: u16| match c {
+            4 | 7 | 0 | 3 => (0u8, -277.7f32),
+            2 | 1 => (0, -400.0),
+            0..=7 => (0, 0.0),
+            _ => flat(c),
+        };
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &roles, &rank);
+        let all: Vec<u16> = planned.iter().flatten().copied().collect();
+        assert_eq!(all.iter().filter(|c| **c == 4).count(), 1, "{planned:?}");
+        for c in [7, 0, 3] {
+            assert!(all.contains(&c), "{c} eksik: {planned:?}");
+        }
+    }
+
+    #[test]
+    fn last_conditioning_session_is_never_replaced() {
+        // tek açık antrenman günü dolu: Light Conditioning (302) kalmalı, Pressing Trap (6) onun yerine geçmemeli
+        let mut cur = vec![[300, 300, 300]; 7];
+        cur[0] = [600, 600, 600];
+        let mut planned = cur.clone();
+        planned[0] = [6, 600, 600];
+        planned[1] = [0, 302, 200];
+        let mut ed = [true; 7];
+        let mut roles = [DayRole::Recovery; 7];
+        roles[0] = T;
+        roles[1] = T;
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &roles, &flat);
+        assert!(planned[1].contains(&302), "kondisyon korunur: {:?}", planned[1]);
+        assert!(planned[1].contains(&6), "PT gelişimin yerine: {:?}", planned[1]);
+        assert!(!planned[1].contains(&200));
+    }
+
+    #[test]
+    fn conditioning_on_locked_day_is_placed_first() {
+        // kondisyon kilitli slota düşmüş; tek boş Rest slotuna taktik değil kondisyon girer
+        let mut cur = vec![[300, 300, 300]; 7];
+        cur[0] = [600, 600, 600];
+        let mut planned = cur.clone();
+        planned[0] = [5, 302, 600]; // PI daha önemli ama kondisyon tabanı önce
+        planned[1] = [0, 1, 300];
+        let mut ed = [true; 7];
+        let mut roles = [DayRole::Recovery; 7];
+        roles[1] = T;
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &roles, &flat);
+        assert!(planned[1].contains(&302), "{:?}", planned[1]);
+        assert!(!planned[1].contains(&5));
+    }
+
+    #[test]
+    fn no_conditioning_floor_without_planned_conditioning() {
+        let mut cur = vec![[300, 300, 300]; 7];
+        cur[0] = [600, 600, 600];
+        let mut planned = cur.clone();
+        planned[0] = [5, 600, 600];
+        planned[1] = [0, 300, 300];
+        let mut ed = [true; 7];
+        let mut roles = [DayRole::Recovery; 7];
+        roles[1] = T;
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &roles, &flat);
+        assert!(planned[1].contains(&5));
     }
 
     #[test]
