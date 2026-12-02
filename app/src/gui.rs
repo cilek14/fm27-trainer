@@ -2276,7 +2276,7 @@ impl App {
 
         match self.plan_tab {
             PlanTab::Week => self.calendar_week(ui, ctx, connected, can, &mut view_live, build_week),
-            PlanTab::Season => self.calendar_season(ui, build_season),
+            PlanTab::Season => self.calendar_season(ui, ctx, connected, can, build_season),
         }
 
         if view_live {
@@ -2668,10 +2668,65 @@ impl App {
         }
     }
 
-    fn calendar_season(&mut self, ui: &mut Ui, build_season: bool) {
+    /// "Fikstürü FM'den oku" bitti: takvimi FM'ninkiyle değiştir, sezon planını yeniden kur.
+    fn apply_fixtures(&mut self, r: Result<(NaiveDate, Vec<CalendarWeek>), String>) {
+        match r {
+            Ok((_, weeks)) if weeks.is_empty() => {
+                self.set_status(t!("Geen komende weken in FM's kalender gevonden.", "No upcoming weeks found in FM's calendar.", "FM takviminde gelecek hafta bulunamadı."), true);
+            }
+            Ok((_, weeks)) => {
+                let n = weeks.len();
+                let m: usize = weeks.iter().map(|w| w.matches.iter().filter(|x| **x).count()).sum();
+                self.calendar = weeks;
+                self.year = planner::plan_year(&self.calendar, &self.eff, &self.settings.planner);
+                self.save_calendar();
+                self.set_status(
+                    t!(format!("{n} weken gelezen, {m} wedstrijden"), format!("{n} weeks read, {m} matches"), format!("{n} hafta okundu, {m} maç")),
+                    false,
+                );
+            }
+            Err(e) => self.set_status(format!("{}: {e}", t!("Wedstrijdschema lezen", "Reading fixtures", "Fikstür okuma")), true),
+        }
+    }
+
+    fn calendar_season(&mut self, ui: &mut Ui, ctx: &egui::Context, connected: bool, can: bool, build_season: bool) {
         if build_season {
             self.year = planner::plan_year(&self.calendar, &self.eff, &self.settings.planner);
             self.save_calendar();
+        }
+        if connected {
+            theme::card(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let busy = t!("Bezig…", "Reading…", "Okunuyor…");
+                    if theme::button(ui, icon::CALENDAR_BLANK, t!("Wedstrijdschema uit FM lezen", "Read fixtures from FM", "Fikstürü FM'den oku"), can)
+                        .on_disabled_hover_text(busy)
+                        .clicked()
+                    {
+                        self.live.read_fixtures(ctx);
+                    }
+                    if theme::button(ui, icon::LIGHTNING, t!("Seizoen in FM zetten", "Apply season to FM", "Sezonu FM'ye uygula"), can)
+                        .on_hover_text(t!(
+                            "Plant en schrijft elke komende week met de echte wedstrijddagen uit FM.",
+                            "Plans and writes every upcoming week using FM's real match days.",
+                            "FM'deki gerçek maç günleriyle gelecek her haftayı planlar ve yazar."
+                        ))
+                        .on_disabled_hover_text(busy)
+                        .clicked()
+                    {
+                        self.live.training(ctx, &self.eff, &self.settings.planner, true, false);
+                    }
+                    if self.live.fixtures_busy() {
+                        ui.spinner();
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(theme::faint(t!(
+                    "Bekerrondes die nog niet geloot zijn, staan nog niet in FM's kalender.",
+                    "Cup rounds that haven't been drawn yet aren't in FM's calendar yet.",
+                    "Kurası çekilmemiş kupa turları henüz FM takviminde yok."
+                )));
+            });
+            ui.add_space(12.0);
         }
         theme::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -4100,6 +4155,9 @@ impl eframe::App for App {
         self.individual.youth_profile = self.settings.youth_intensity_profile;
         self.individual.team_profiles = self.settings.team_intensity_profiles.clone();
         self.live.tick(ctx, &self.eff, &self.settings.planner, self.settings.auto_training);
+        if let Some(r) = self.live.take_fixtures() {
+            self.apply_fixtures(r);
+        }
         if self.individual.auto_apply_intensity
             && self.live.connected
             && self.live.tactics.is_none()

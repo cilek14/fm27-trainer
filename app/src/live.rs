@@ -204,6 +204,8 @@ pub struct LiveState {
     tactics_rx: Option<mpsc::Receiver<Result<Value, String>>>,
     rx: Option<mpsc::Receiver<Snapshot>>,
     train_rx: Option<mpsc::Receiver<TrainResult>>,
+    /// "Fikstürü FM'den oku": FM takviminden okunan sezon takvimi (oyun tarihi, haftalar)
+    fixtures_rx: Option<mpsc::Receiver<FixturesResult>>,
     last_auto: Option<Instant>,
     /// takvimi yalnızca okumak için son deneme ("Bu hafta" ve Takvim, otomatik takip kapalıyken de)
     last_overview: Option<Instant>,
@@ -242,6 +244,8 @@ pub fn auto_interval(game_date: Option<NaiveDate>, date_changed: bool, next_week
     }
 }
 
+type FixturesResult = Result<(Choice, NaiveDate, Vec<crate::planner::CalendarWeek>), String>;
+
 /// Hızlı modda tam (planlayan) çalışmalar arası en uzun süre; arada yalnızca takvim özeti karşılaştırılır.
 const FULL_AUTO_EVERY: std::time::Duration = std::time::Duration::from_secs(8);
 
@@ -278,6 +282,7 @@ impl Default for LiveState {
             tactics_rx: None,
             rx: None,
             train_rx: None,
+            fixtures_rx: None,
             last_auto: None,
             last_overview: None,
             game_today: None,
@@ -362,7 +367,48 @@ impl LiveState {
     }
 
     pub fn busy(&self) -> bool {
-        self.rx.is_some() || self.train_rx.is_some()
+        self.rx.is_some() || self.train_rx.is_some() || self.fixtures_rx.is_some()
+    }
+
+    /// FM'nin antrenman takviminden fikstürü okur (yalnızca okuma, arka planda). Sonuç `take_fixtures` ile alınır.
+    pub fn read_fixtures(&mut self, ctx: &egui::Context) {
+        if self.busy() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let ctx2 = ctx.clone();
+        let choice = self.effective_choice();
+        std::thread::spawn(move || {
+            // seçili takımın takvimi okunsun (seçim agent'ta başka bir takımda kalmış olabilir)
+            let r = select(choice)
+                .and_then(|_| live_training::read_fixtures())
+                .map(|(today, weeks)| (choice, today, weeks))
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(r);
+            ctx2.request_repaint();
+        });
+        self.fixtures_rx = Some(rx);
+        self.agent_choice = None; // `select` burada gönderildi; sonraki iş pid/seçimi yeniden doğrulasın
+    }
+
+    pub fn fixtures_busy(&self) -> bool {
+        self.fixtures_rx.is_some()
+    }
+
+    /// Biten fikstür okuması: `Ok(haftalar)` ya da hata. Okuma sırasında takım değiştiyse sonuç atılır.
+    pub fn take_fixtures(&mut self) -> Option<Result<(NaiveDate, Vec<crate::planner::CalendarWeek>), String>> {
+        let r = self.fixtures_rx.as_ref()?.try_recv().ok()?;
+        self.fixtures_rx = None;
+        Some(match r {
+            Ok((choice, _, _)) if choice != self.effective_choice() => {
+                Err(t!("Ander team gekozen tijdens het lezen", "Team changed while reading", "Okuma sırasında takım değişti").into())
+            }
+            Ok((_, today, weeks)) => {
+                self.game_today = Some(today);
+                Ok((today, weeks))
+            }
+            Err(e) => Err(e),
+        })
     }
 
     /// Antrenman planlama/yazma işi sürüyor mu (`train_status` o sırada ilerleme mesajıdır).
