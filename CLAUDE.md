@@ -122,9 +122,14 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
   hızlı mod yalnızca yarın başlayan hafta düzenlenebilirse (`next_week_open`) ve yazma açıkken (salt okuma /
   `FM27_SNAPSHOT` değil) açılır; arada yalnızca `training_weeks` okunup takvim özeti (`calendar_hash`) karşılaştırılır,
   tam planlama/yazma özet ya da tarih değişince ve en az 8 sn'de bir (`FULL_AUTO_EVERY`); arayüz sabit 500 ms yerine
-  sıradaki çalışmanın zamanında uyanır (`fast_auto_wait`). Ping-pong freni: FM aynı günü bir oyun günü içinde 3'ten
-  fazla geri alırsa (`note_revert`, `MAX_REVERTS_PER_DAY`) otomatik koruma o günü bırakır (`AutoKeep.leave`, FM'nin
-  hâli kalır), kayıt ve olay listesinde "FM … gününü sürekli değiştiriyor" yazar; elle yazma o günü yine yazar.
+  sıradaki çalışmanın zamanında uyanır (`fast_auto_wait`). Ping-pong freni: uygulama her gün için en son yazdığı kodları
+  tutar (`KeepState.last_written`); yalnızca FM'de okunan değer bundan farklıysa (FM gerçekten değiştirdiyse) geri alma
+  sayılır, plan değiştiği için (ayar, yük, kamp, TE) yapılan yazma sayılmaz ve "FM değiştirdi" olayı da çıkmaz. FM
+  aynı günü bir oyun günü içinde 3'ten fazla geri alırsa (`note_revert`, `MAX_REVERTS_PER_DAY`) otomatik koruma o
+  günü o oyun günü boyunca bırakır (`AutoKeep.leave`, FM'nin hâli kalır), kayıt ve olay listesinde "FM … gününü
+  sürekli değiştiriyor" yazar. Planlayıcı ayarları ya da TE değişince (`plan_key`) sayaç ve bırakılan günler
+  sıfırlanır; elle yazma yazdığı günleri bırakılanlardan çıkarır. `select` atlanırken her işte `ping` pid'i
+  karşılaştırılır (`agent_pid`): FM yeniden başladıysa (macOS'ta modül seçimi unutur) yine `select` gönderilir.
   **Kalan riskler:** 20 sn'lik bağlantı yenilemesi (`refresh`: select + club + kadro + all_squads + ping) çalışırken
   `busy()` otomatik işi bekletir; ~6 sn'lik pazar penceresine denk gelirse o hafta kaçabilir. Oyun çok hızlı
   ilerlerken (pazar → pazartesi 1 sn'den kısa) FM'nin pazar kurulumu tarih dönmeden yakalanamaz; pazartesi kaybolabilir
