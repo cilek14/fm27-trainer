@@ -87,6 +87,11 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
   doğrulandı: 17 Ağu 2027'nin 3. seansı kod 236 = "Geçiş Oyunu – Pres" (`Transition - Press`). Aşağıdaki upstream
   notundaki "200–228 Footballing Development" **yanlış**. FM'nin kendi (geçmiş sezon) takviminde tabloda olmayan
   **209** görüldü (A takım, Nisan–Mayıs 2027, 4 gün); anlamı bilinmiyor, "Bu hafta" onu koduyla gösterir.
+- **Yarı profesyonel kulüplerde kilitli slotlar**: FM'nin "Yok" gösterdiği, kullanıcının değiştiremediği slotlar
+  kod 600'dür (Not Available). Uygulama (`live_training::fit_to_open_slots`) ve agent (`set_week`) bunlara yazmaz,
+  600 olmayan slota da 600 yazmaz; üç slotu 600 olan gün düzenlenemez, kilitli slota düşen antrenman seansı aynı
+  haftanın açık bir antrenman günündeki Rest slotuna taşınır (yer yoksa düşer). 2 Ara 2026, kullanıcı ekranlarıyla
+  doğrulandı; canlı yazma testi yok.
 
 ## Upstream teknik notları (Hollandaca, referans)
 

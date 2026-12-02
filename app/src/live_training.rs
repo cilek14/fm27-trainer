@@ -243,6 +243,9 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
                 }
             }
         }
+        // FM'nin kilitli "Yok" slotları (600) FM'de kalır; oraya planlanan seanslar açık Rest slotlarına
+        let roles: Vec<planner::DayRole> = plan.days.iter().map(|d| d.role).collect();
+        fit_to_open_slots(cur, &mut planned, &mut editable, &roles);
         let mut written = 0;
         if write && !skip.contains(start) && planned != *cur {
             let req = json!({
@@ -268,6 +271,51 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
         });
     }
     Ok(out)
+}
+
+/// Yarı profesyonel kulüplerde FM bazı slotları "Yok" (kod 600, Not Available) olarak kilitler: kullanıcı
+/// değiştiremez, FM yazılanı geri alır. Bu slotlar plan sonrası yine 600 olur; üç slotu da 600 olan gün
+/// düzenlenemez (FM'nin günü). Kilitli slota planlanmış antrenman seansları (dinlenme/toparlanma değil)
+/// plan sırasıyla, aynı haftanın açık ve düzenlenebilir bir antrenman gününde (`DayRole::Training`)
+/// planın Rest (300) bıraktığı slota taşınır: aynı günde iki kez değil, `max_per_week` aşılmadan. Yer
+/// yoksa seans düşer.
+pub(crate) fn fit_to_open_slots(cur: &[[u16; 3]], planned: &mut [[u16; 3]], editable: &mut [bool; 7], roles: &[planner::DayRole]) {
+    let is_training = |c: u16| !matches!(c, 300 | 301 | 320 | 321 | 402 | 500 | 600);
+    let mut displaced = Vec::new();
+    for d in 0..7.min(cur.len()).min(planned.len()) {
+        for s in 0..3 {
+            if cur[d][s] != 600 {
+                continue;
+            }
+            if editable[d] && is_training(planned[d][s]) {
+                displaced.push(planned[d][s]);
+            }
+            planned[d][s] = 600;
+        }
+        if cur[d].iter().all(|c| *c == 600) {
+            editable[d] = false;
+        }
+    }
+    let max_per_week = |c: u16| -> usize {
+        model::session_by_code(c)
+            .and_then(|n| model::SESSIONS.iter().find(|s| s.name == n))
+            .map_or(usize::MAX, |s| s.max_per_week.max(0) as usize)
+    };
+    for code in displaced {
+        let used = planned.iter().flatten().filter(|c| **c == code).count();
+        if used >= max_per_week(code) {
+            continue;
+        }
+        let spot = (0..7.min(planned.len())).find_map(|d| {
+            if !editable[d] || roles.get(d) != Some(&planner::DayRole::Training) || planned[d].contains(&code) {
+                return None;
+            }
+            (0..3).find(|&s| cur[d][s] != 600 && planned[d][s] == 300).map(|s| (d, s))
+        });
+        if let Some((d, s)) = spot {
+            planned[d][s] = code;
+        }
+    }
 }
 
 /// Korte naam voor in het overzicht.
@@ -336,6 +384,63 @@ pub fn short(code: u16) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::planner::DayRole;
+
+    const T: DayRole = DayRole::Training;
+
+    #[test]
+    fn locked_600_slots_stay_600() {
+        let cur = vec![[300, 300, 300], [0, 600, 600], [300, 300, 300], [300, 300, 300], [300, 300, 300], [300, 500, 300], [300, 300, 300]];
+        let mut planned = cur.clone();
+        planned[1] = [0, 101, 303];
+        let mut ed = [true; 7];
+        ed[5] = false;
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &[T; 7]);
+        assert_eq!(planned[1], [0, 600, 600]);
+        assert!(ed[1], "slot 1 is open");
+    }
+
+    #[test]
+    fn fully_locked_day_is_not_editable() {
+        let cur = vec![[600, 600, 600]; 7];
+        let mut planned = vec![[1, 2, 3]; 7];
+        let mut ed = [true; 7];
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &[T; 7]);
+        assert_eq!(ed, [false; 7]);
+        assert!(planned.iter().all(|d| *d == [600, 600, 600]));
+    }
+
+    #[test]
+    fn displaced_session_moves_to_open_rest_slot() {
+        let mut cur = vec![[300, 300, 300]; 7];
+        cur[1] = [600, 600, 600];
+        let mut planned = cur.clone();
+        planned[1] = [2, 600, 600]; // Chance Creation op een dicht vak
+        planned[2] = [1, 300, 300]; // pre-match dag: niet vullen
+        planned[3] = [0, 300, 300];
+        let mut ed = [true; 7];
+        let mut roles = [T; 7];
+        roles[2] = DayRole::PreMatch;
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &roles);
+        assert_eq!(planned[1], [600, 600, 600]);
+        assert_eq!(planned[2], [1, 300, 300]);
+        assert_eq!(planned[0], [2, 300, 300], "eerste open trainingsdag met Rest");
+        assert!(!ed[1]);
+    }
+
+    #[test]
+    fn no_duplicate_session_on_one_day() {
+        let mut cur = vec![[600, 600, 600]; 7];
+        cur[3] = [300, 300, 300];
+        let mut planned = cur.clone();
+        planned[0] = [4, 600, 600];
+        planned[1] = [4, 600, 600];
+        planned[3] = [4, 300, 300];
+        let mut ed = [true; 7];
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &[T; 7]);
+        assert_eq!(planned[3], [4, 300, 300], "LoE staat er al: niet nog eens");
+        assert!(ed[3] && !ed[0]);
+    }
 
     #[test]
     fn classify_week_kind_detects_holiday_transition_and_summer_leagues() {

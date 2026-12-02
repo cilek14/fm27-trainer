@@ -1334,8 +1334,19 @@ pub fn set_week(start: FmDate, days: &[[u16; 3]]) -> Result<usize, String> {
         if old.iter().any(|x| !known_code(*x)) {
             continue; // iets wat de app niet kent: niet aankomen
         }
-        let new = days[d as usize];
-        if new.iter().any(|x| *x == 500 || *x == 402 || *x > 600) || new == old {
+        let want = days[d as usize];
+        if want.iter().any(|x| *x == 500 || *x == 402 || *x > 600) {
+            continue;
+        }
+        // Kod 600 ("Yok", yarı profesyonel kulüplerde FM'nin kilitli slotu): FM onu geri alır, kullanıcı
+        // da değiştiremez. Böyle bir slota dokunma; 600 olmayan bir slota da 600 yazma.
+        let mut new = old;
+        for s in 0..3 {
+            if old[s] != 600 && want[s] != 600 {
+                new[s] = want[s];
+            }
+        }
+        if new == old {
             continue;
         }
         let addr = rec + WEEK_DAYS + d as u64 * 8 + 2;

@@ -462,6 +462,35 @@ fn calendar_with_large_first_word() {
     assert_eq!(day(w.weeks[0], 6), [61184, 4, 5, 1]);
 }
 
+/// Yarı profesyonel kulüp: FM'nin kilitli "Yok" slotları kod 600'dür. `set_week` onlara yazmaz ve
+/// 600 olmayan bir slota 600 yazmaz; üç slotu da 600 olan gün hiç değişmez.
+#[test]
+fn set_week_keeps_locked_600_slots() {
+    let _g = reset(Abi::Msvc);
+    let base = 0x7FF6_0000_0000u64;
+    with(|s| s.images.push(Image { path: r"C:\fm\game_plugin.dll".into(), id: Some("PE-6AE565AF-1821C000".into()), start: base, end: base + 0x1821_C000, segments: Vec::new() }));
+    let w = build_world(&game::WIN, base, 0x5705818, Some(0x56AF378), 0x28);
+    let set = |rec: u64, d: u64, c: [u16; 3]| {
+        let bytes: Vec<u8> = c.iter().flat_map(|x| x.to_le_bytes()).collect();
+        assert!(mem::sys::write_raw(rec + 0x10 + d * 8 + 2, &bytes));
+    };
+    set(w.weeks[0], 2, [600, 600, 600]); // wo: hele dag op slot
+    set(w.weeks[0], 3, [300, 600, 600]); // do: alleen sessie 1 open
+    let mut days = vec![[4u16, 5, 1]; 7];
+    days[6] = [600, 5, 1]; // zo: de app vraagt 600 in een open vak
+    let req = json!({"cmd": "set_week", "start": {"year": 2027, "doy": 74}, "days": days});
+    let r = call(req).unwrap();
+    assert_eq!(r["days"], 3, "do, vr en zo; wo blijft helemaal van FM");
+    let day = |rec: u64, d: u64| -> [u16; 3] {
+        let b = rec + 0x10 + d * 8;
+        [mem::u16_at(b + 2).unwrap(), mem::u16_at(b + 4).unwrap(), mem::u16_at(b + 6).unwrap()]
+    };
+    assert_eq!(day(w.weeks[0], 2), [600, 600, 600]);
+    assert_eq!(day(w.weeks[0], 3), [4, 600, 600]);
+    assert_eq!(day(w.weeks[0], 4), [4, 5, 1]);
+    assert_eq!(day(w.weeks[0], 6), [300, 5, 1], "geen 600 in een open vak");
+}
+
 #[test]
 fn unknown_build_is_read_only() {
     let _g = reset(Abi::Msvc);
