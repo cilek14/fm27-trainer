@@ -26,6 +26,10 @@ struct Snapshot {
     /// hangi manager/takım için okundu: takım bu arada değiştiyse kadro atılır (eski takımın kadrosu
     /// yeni takımın listesine karışmasın)
     choice: Option<(Option<u32>, Option<usize>)>,
+    /// `select` başarılı oldu (agent artık `choice`'ta)
+    selected: bool,
+    /// `ping`'in pid'i (FM süreci)
+    pid: Option<u64>,
 }
 
 /// Bir manager/takımın son okunan verisi: takım değişince saklanır, geri dönünce hemen gösterilir
@@ -36,6 +40,100 @@ struct TeamCache {
     training: Option<Outcome>,
     fm_had: HashMap<NaiveDate, [u16; 3]>,
     reverted_days: HashSet<NaiveDate>,
+    keep: KeepState,
+}
+
+/// Otomatik korumanın takım başına hafızası.
+#[derive(Default)]
+struct KeepState {
+    /// uygulamanın 301 yazdığı (gün, slot): FM orada 300 yaparsa kabul edilir
+    app_recovery: HashSet<(NaiveDate, usize)>,
+    /// gün → uygulamanın o güne en son yazdığı kodlar: FM'nin gerçekten değiştirip değiştirmediği buna göre
+    last_written: HashMap<NaiveDate, [u16; 3]>,
+    /// gün → (sayıldığı oyun günü, geri alma sayısı); yalnızca FM'nin gerçek değişiklikleri sayılır
+    revert_counts: HashMap<NaiveDate, (NaiveDate, u32)>,
+    /// FM'nin ısrarla değiştirdiği, otomatik korunmayan günler → bırakıldığı oyun günü (o oyun günü boyunca)
+    given_up: HashMap<NaiveDate, NaiveDate>,
+    /// son otomatik okumanın takvim özeti (hızlı modda değişmediyse planlama/yazma yok)
+    calendar_hash: Option<u64>,
+    /// planlayıcı ayarları + TE özeti: değişince sayaç ve bırakılan günler sıfırlanır
+    plan_key: Option<u64>,
+}
+
+/// Bir yazmada değişen bir gün (`KeepState::note_written`).
+#[derive(Debug, PartialEq)]
+struct WrittenDay {
+    date: NaiveDate,
+    weekday: usize,
+    /// FM'nin o gündeki hâli
+    fm_had: [u16; 3],
+    /// uygulamanın son yazdığına göre FM değiştirmiş mi (None: bu gün daha önce yazılmadı, bilinmiyor)
+    fm_changed: Option<bool>,
+    /// bu yazmayla otomatik koruma günü bıraktı
+    gave_up: bool,
+}
+
+impl KeepState {
+    /// Geçmiş günleri ve önceki oyun günlerinde bırakılanları unut.
+    fn prune(&mut self, today: NaiveDate) {
+        self.app_recovery.retain(|(d, _)| *d > today);
+        self.last_written.retain(|d, _| *d > today);
+        self.revert_counts.retain(|d, _| *d > today);
+        self.given_up.retain(|d, on| *d > today && *on == today);
+    }
+
+    /// Otomatik korumanın bırakacağı günler (bugünün oyun gününde bırakılanlar).
+    fn leave(&self) -> HashSet<NaiveDate> {
+        self.given_up.keys().copied().collect()
+    }
+
+    /// Ayarlar ya da TE değişti: plan değişeceği için yazmalar FM'ye değil plana bağlı; sayaçları sıfırla.
+    fn set_plan_key(&mut self, key: u64) {
+        if self.plan_key != Some(key) {
+            self.plan_key = Some(key);
+            self.revert_counts.clear();
+            self.given_up.clear();
+        }
+    }
+
+    /// Bir yazmanın sonucunu kaydet: uygulamanın yazdığı 301'ler ve günlerin son yazılan kodları. Otomatik
+    /// yazmada yalnızca FM'nin uygulamanın yazdığını gerçekten değiştirdiği günler sayılır (planın kendisi
+    /// değiştiyse değil); elle yazma yazdığı günleri bırakılanlardan çıkarır.
+    fn note_written(&mut self, o: &Outcome, auto: bool) -> Vec<WrittenDay> {
+        let mut out = Vec::new();
+        for w in o.weeks.iter().filter(|w| w.written > 0) {
+            self.app_recovery.extend(live_training::recovery_written(w));
+            for d in 0..7.min(w.current.len()).min(w.planned.len()) {
+                if !w.editable[d] || w.current[d] == w.planned[d] {
+                    continue;
+                }
+                let date = w.start + Duration::days(d as i64);
+                let fm_changed = self.last_written.get(&date).map(|x| *x != w.current[d]);
+                self.last_written.insert(date, w.planned[d]);
+                let mut gave_up = false;
+                if !auto {
+                    self.given_up.remove(&date);
+                    self.revert_counts.remove(&date);
+                } else if fm_changed == Some(true) {
+                    let game_day = o.today.unwrap_or(date);
+                    if live_training::note_revert(&mut self.revert_counts, date, game_day) && !self.given_up.contains_key(&date) {
+                        self.given_up.insert(date, game_day);
+                        gave_up = true;
+                    }
+                }
+                out.push(WrittenDay { date, weekday: d, fm_had: w.current[d], fm_changed, gave_up });
+            }
+        }
+        out
+    }
+}
+
+/// Planı etkileyen girdilerin özeti (TE değerleri + planlayıcı ayarları; TE'nin kaynağı/tarihi hariç).
+fn plan_key(eff: &Effectiveness, settings: &PlannerSettings) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_string(&(&eff.factors, &eff.components, &eff.overall, settings)).unwrap_or_default().hash(&mut h);
+    h.finish()
 }
 
 type Choice = (Option<u32>, Option<usize>);
@@ -46,6 +144,10 @@ struct TrainResult {
     write: bool,
     auto: bool,
     choice: (Option<u32>, Option<usize>),
+    /// `select` bu işte başarıyla gönderildi ya da gerekmedi (agent zaten bu takımda)
+    selected: bool,
+    /// agent'ın gördüğü FM süreci (`ping` pid'i)
+    pid: Option<u64>,
     result: Result<Outcome, String>,
 }
 
@@ -112,7 +214,36 @@ pub struct LiveState {
     /// gösterilen takvim önbellekten geldi: arka planda bir kez salt okuyarak tazele
     training_stale: bool,
     last_poll: Option<Instant>,
+    /// oyun tarihi son okumada değişti: otomatik koruma 8 sn beklemeden hemen çalışır
+    date_changed: bool,
+    /// otomatik korumanın bu takım için hafızası (takım değişince `team_cache`'e gider)
+    keep: KeepState,
+    /// agent'ta en son başarıyla seçilen manager/takım; aynıysa her işte yeniden `select` yok
+    /// (bağlantı kopunca ve takım değişince sıfırlanır)
+    agent_choice: Option<Choice>,
+    /// `agent_choice`'ın geçerli olduğu FM süreci (ping pid'i): FM yeniden başlarsa modül seçimi unutur
+    agent_pid: Option<u64>,
+    /// son tam (planlayan) otomatik çalışma: hızlı modda da en az 8 sn'de bir tam çalışılır
+    last_full_auto: Option<Instant>,
 }
+
+/// Otomatik korumanın aralığı. FM takvimi haftada bir, pazar günü (pazartesiye geçmeden ~6 sn önce)
+/// yeniden kurar; o an 1 sn'de bir okuyup yazılır ki tarih dönmeden plan geri gelsin. Bu yalnızca
+/// yarın başlayan haftada düzenlenebilir gün varsa (`next_week_open`; dinlenme haftası değil).
+/// Tarih değişince hemen çalışır (hızlı ilerlemede salı da kaybolmasın). Diğer durumlarda 8 sn.
+pub fn auto_interval(game_date: Option<NaiveDate>, date_changed: bool, next_week_open: bool) -> std::time::Duration {
+    use chrono::Datelike;
+    if date_changed {
+        std::time::Duration::ZERO
+    } else if next_week_open && game_date.is_some_and(|d| d.weekday() == chrono::Weekday::Sun) {
+        std::time::Duration::from_secs(1)
+    } else {
+        std::time::Duration::from_secs(8)
+    }
+}
+
+/// Hızlı modda tam (planlayan) çalışmalar arası en uzun süre; arada yalnızca takvim özeti karşılaştırılır.
+const FULL_AUTO_EVERY: std::time::Duration = std::time::Duration::from_secs(8);
 
 impl Default for LiveState {
     fn default() -> Self {
@@ -138,6 +269,11 @@ impl Default for LiveState {
             tactics_error: String::new(),
             teams: None,
             choice: (None, None),
+            date_changed: false,
+            keep: KeepState::default(),
+            agent_choice: None,
+            agent_pid: None,
+            last_full_auto: None,
             youth_dev_mode: true,
             tactics_rx: None,
             rx: None,
@@ -192,6 +328,39 @@ fn short_result(v: &Value) -> String {
 }
 
 impl LiveState {
+    /// Yarın başlayan hafta (FM'nin pazar yeniden kurulumu) düzenlenebilir mi: dinlenme haftası değil ve
+    /// en az bir gün düzenlenebilir. Takvim bilinmiyorsa hayır.
+    fn next_week_open(&self) -> bool {
+        let Some(today) = self.game_today else { return false };
+        let tomorrow = today + Duration::days(1);
+        self.training
+            .as_ref()
+            .is_some_and(|o| o.weeks.iter().any(|w| w.start == tomorrow && !w.rest && w.editable.iter().any(|e| *e)))
+    }
+
+    /// Otomatik koruma şu an yazabilir mi (bağlı, yazma kilidi yok, ekran görüntüsü modu değil).
+    fn auto_can_run(&self) -> bool {
+        let snapshot = std::env::var_os("FM27_SNAPSHOT").is_some();
+        let read_only = self.untested_build && !self.allow_untested;
+        self.connected && !read_only && !snapshot
+    }
+
+    fn auto_every(&self) -> std::time::Duration {
+        auto_interval(self.game_today, self.date_changed, self.next_week_open())
+    }
+
+    /// Otomatik koruma hızlı modda mı (pazar ya da tarih yeni değişti). Bu durumda arayüz, bir sonraki
+    /// otomatik çalışmanın zamanında yenilenmeli: `Some(bekleme)`. Yazamıyorsa (salt okuma, ekran
+    /// görüntüsü modu) hızlı mod yok.
+    pub fn fast_auto_wait(&self) -> Option<std::time::Duration> {
+        let every = self.auto_every();
+        if !self.auto_can_run() || every >= std::time::Duration::from_secs(8) {
+            return None;
+        }
+        let left = self.last_auto.map_or(std::time::Duration::ZERO, |t| every.saturating_sub(t.elapsed()));
+        Some(left.max(std::time::Duration::from_millis(100)))
+    }
+
     pub fn busy(&self) -> bool {
         self.rx.is_some() || self.train_rx.is_some()
     }
@@ -228,6 +397,7 @@ impl LiveState {
                 training: self.training.take(),
                 fm_had: std::mem::take(&mut self.fm_had),
                 reverted_days: std::mem::take(&mut self.reverted_days),
+                keep: std::mem::take(&mut self.keep),
             };
             self.team_cache.insert(self.choice, old);
             if let Some(c) = self.team_cache.remove(&choice) {
@@ -235,7 +405,12 @@ impl LiveState {
                 self.training = c.training;
                 self.fm_had = c.fm_had;
                 self.reverted_days = c.reverted_days;
+                self.keep = c.keep;
             }
+            // önbellekteki özet eski olabilir; yeni takımda ilk otomatik çalışma tam olsun
+            self.keep.calendar_hash = None;
+            self.last_full_auto = None;
+            self.agent_choice = None;
             self.tactics_error.clear();
         }
         if self.choice.0 != choice.0 {
@@ -290,6 +465,20 @@ impl LiveState {
         self.auto_events.truncate(20);
     }
 
+    /// FM bir günü bir oyun gününde `MAX_REVERTS_PER_DAY`'den fazla değiştirdi: otomatik koruma o günü bırakır.
+    fn record_give_up(&mut self, day_label: &str, at: chrono::DateTime<chrono::Local>) {
+        let hhmm = at.format("%H:%M").to_string();
+        let text = t!(
+            format!("FM blijft {day_label} wijzigen: dag blijft zoals FM hem heeft"),
+            format!("FM keeps overriding {day_label}: left as FM has it"),
+            format!("FM {day_label} gününü sürekli değiştiriyor: gün FM'deki gibi bırakıldı")
+        );
+        self.auto_events.insert(0, AutoEvent { at, text: format!("{hhmm} · {text}") });
+        self.auto_events.truncate(20);
+        self.log.insert(0, LogEntry { at, text, auto: true });
+        self.log.truncate(40);
+    }
+
     pub fn avg_condition(&self) -> Option<f32> {
         let mut sum = 0.0_f32;
         let mut cnt = 0_usize;
@@ -340,6 +529,7 @@ impl LiveState {
             let _ = agent::request(json!({"cmd": "allow_untested", "on": allow}));
             // welke manager en welk team: vóór al het andere, zodat club en selectie erbij horen
             snap.teams = select(choice).ok();
+            snap.selected = snap.teams.is_some();
             if let Some(req) = action {
                 match agent::request(req) {
                     Ok(v) => snap.message = format!("{label}: {} {}", t!("klaar", "done"), short_result(&v)),
@@ -371,6 +561,7 @@ impl LiveState {
                 if let Ok(p) = agent::request(json!({"cmd": "ping"})) {
                     let untested = p.get("known_build").and_then(|v| v.as_bool()) == Some(false);
                     snap.untested = Some(untested);
+                    snap.pid = p.get("pid").and_then(|v| v.as_u64());
                 }
             }
             let _ = tx.send(snap);
@@ -406,16 +597,38 @@ impl LiveState {
             return;
         }
         let (tx, rx) = mpsc::channel();
+        // ayar ya da TE değiştiyse (plan değişir) geri alma sayacı ve bırakılan günler sıfırlanır. Kullanıcının
+        // ayarları: kadro kondisyonu (`effective_planner`) her okumada oynar, onunla sıfırlanmasın.
+        self.keep.set_plan_key(plan_key(eff, settings));
         let (eff, settings) = (eff.clone(), self.effective_planner(settings));
         let _ = only_new;
         let skip: HashSet<NaiveDate> = HashSet::new();
         let ctx2 = ctx.clone();
         let choice = self.effective_choice();
+        // seçim agent'ta zaten buysa yeniden gönderme (her `select` staff listesini iki kez tarar)
+        let need_select = self.agent_choice != Some(choice) || self.agent_pid.is_none();
+        let known_pid = self.agent_pid;
+        // otomatik koruma (yazan): FM'nin 301→300'ü yalnızca uygulamanın yazdığı yerde kabul, ısrarla
+        // değiştirilen günlere dokunma; hızlı modda arada yalnızca takvim özeti karşılaştırılır.
+        // Elle yazma ve salt okuma: eskisi gibi.
+        let keep = if auto && write {
+            let full_due = self.last_full_auto.is_none_or(|t| t.elapsed() >= FULL_AUTO_EVERY);
+            live_training::AutoKeep {
+                app_recovery: self.keep.app_recovery.clone(),
+                leave: self.keep.leave(),
+                unchanged_if: if full_due { None } else { self.keep.calendar_hash },
+            }
+        } else {
+            live_training::AutoKeep::default()
+        };
         std::thread::spawn(move || {
             // de keuze kan net veranderd zijn: nooit in de kalender van het vorige team schrijven
-            let _ = select(choice);
-            let r = live_training::run(&eff, &settings, write, &skip).map_err(|e| format!("{e:#}"));
-            let _ = tx.send(TrainResult { write, auto, choice, result: r });
+            // FM yeniden başladıysa (macOS: modül yeniden yüklenir, seçim sıfırlanır) pid değişir: yine seç
+            let pid = agent::request(json!({"cmd": "ping"})).ok().and_then(|p| p.get("pid").and_then(|v| v.as_u64()));
+            let need_select = need_select || pid.is_none() || pid != known_pid;
+            let selected = !need_select || select(choice).is_ok();
+            let r = live_training::run(&eff, &settings, write, &skip, &keep).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(TrainResult { write, auto, choice, selected, pid, result: r });
             ctx2.request_repaint();
         });
         self.train_rx = Some(rx);
@@ -432,6 +645,9 @@ impl LiveState {
                 self.rx = None;
                 let was = self.connected;
                 self.connected = s.club.is_some();
+                // ping select'ten sonra: pid bu seçimin yapıldığı süreç
+                (self.agent_choice, self.agent_pid) =
+                    if s.selected && self.connected && s.pid.is_some() { (s.choice, s.pid) } else { (None, None) };
                 if s.club.is_some() {
                     self.club = s.club;
                 }
@@ -474,34 +690,53 @@ impl LiveState {
             }
         }
         if let Some(rx) = &self.train_rx {
-            if let Ok(TrainResult { write: wrote, auto, choice, result: r }) = rx.try_recv() {
+            if let Ok(TrainResult { write: wrote, auto, choice, selected, pid, result: r }) = rx.try_recv() {
                 self.train_rx = None;
                 self.last_check = Some(chrono::Local::now());
+                (self.agent_choice, self.agent_pid) =
+                    if selected && r.is_ok() && pid.is_some() { (Some(choice), pid) } else { (None, None) };
                 match r {
+                    // hızlı mod: takvim ve tarih son tam çalışmadakiyle aynı, yapılacak bir şey yok
+                    Ok(o) if o.unchanged => {}
                     // takım iş sürerken değişti: eski takımın takvimi; yenisini hemen salt okuyarak yükle
                     Ok(o) if choice != self.choice => {
-                        self.team_cache.entry(choice).or_default().training = Some(o);
+                        let cache = self.team_cache.entry(choice).or_default();
+                        if wrote {
+                            // o takımın yazılan 301'leri ve son yazılan kodları da kaybolmasın
+                            cache.keep.note_written(&o, auto);
+                        }
+                        cache.training = Some(o);
                         self.last_overview = None;
                     }
                     Ok(o) => {
+                        if auto && wrote {
+                            self.last_full_auto = Some(Instant::now());
+                            // yazıldıysa takvim değişti: sonraki çalışma da tam olsun
+                            self.keep.calendar_hash = (o.written_days == 0).then_some(o.calendar_hash);
+                        }
+                        if let Some(today) = o.today {
+                            self.keep.prune(today);
+                        }
                         if wrote {
                             // per week: wat FM had en wat er is teruggezet
-                            for w in o.weeks.iter().filter(|w| w.written > 0) {
-                                for d in 0..7 {
-                                    if w.editable[d] && w.current[d] != w.planned[d] {
-                                        let day_date = w.start + Duration::days(d as i64);
-                                        self.fm_had.insert(day_date, w.current[d]);
-                                        if auto {
-                                            self.reverted_days.insert(day_date);
-                                            let day_label = format!(
-                                                "{} {}",
-                                                crate::i18n::weekday_short(d),
-                                                crate::i18n::date_short(day_date)
-                                            );
-                                            self.record_auto_revert(&day_label, chrono::Local::now());
-                                        }
+                            let now = chrono::Local::now();
+                            for wd in self.keep.note_written(&o, auto) {
+                                self.fm_had.insert(wd.date, wd.fm_had);
+                                // yalnızca plan değiştiği için yazılan gün "FM değiştirdi" sayılmaz
+                                if auto && wd.fm_changed != Some(false) {
+                                    self.reverted_days.insert(wd.date);
+                                    let day_label = format!(
+                                        "{} {}",
+                                        crate::i18n::weekday_short(wd.weekday),
+                                        crate::i18n::date_short(wd.date)
+                                    );
+                                    self.record_auto_revert(&day_label, now);
+                                    if wd.gave_up {
+                                        self.record_give_up(&day_label, now);
                                     }
                                 }
+                            }
+                            for w in o.weeks.iter().filter(|w| w.written > 0) {
                                 let date = crate::i18n::date_short(w.start);
                                 let n = w.written;
                                 let (nl_d, en_d) = (crate::i18n::plural(n, "dag", "dagen"), crate::i18n::plural(n, "day", "days"));
@@ -541,6 +776,9 @@ impl LiveState {
                             self.train_error = false;
                         }
                         if o.today.is_some() {
+                            if self.game_today.is_some() && self.game_today != o.today {
+                                self.date_changed = true;
+                            }
                             self.game_today = o.today;
                         }
                         self.training = Some(o);
@@ -582,8 +820,14 @@ impl LiveState {
             self.last_overview = Some(Instant::now());
             self.training_job(ctx, eff, settings, false, false, true);
         }
-        if auto && !snapshot && self.connected && !read_only && !self.busy() && self.last_auto.is_none_or(|t| t.elapsed().as_secs() >= 8) {
+        if !auto || !self.auto_can_run() {
+            // otomatik iş çalışmayacak: "tarih değişti" bayrağı hızlı modu sonsuza dek açık tutmasın
+            self.date_changed = false;
+        }
+        let every = self.auto_every();
+        if auto && !snapshot && self.connected && !read_only && !self.busy() && self.last_auto.is_none_or(|t| t.elapsed() >= every) {
             self.last_auto = Some(Instant::now());
+            self.date_changed = false;
             self.training_job(ctx, eff, settings, true, false, true);
         }
     }
@@ -601,6 +845,119 @@ mod tests {
         assert!(live.training_for(Some(1)).is_none(), "U19'un takvimi yokken A takımınki kullanılmamalı");
         live.team_cache.entry((None, Some(1))).or_default().training = Some(Outcome::default());
         assert!(live.training_for(Some(1)).is_some(), "önbellekteki U19 takvimi kullanılır");
+    }
+
+    fn d(n: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 8, n).unwrap()
+    }
+
+    /// 24 Ağu haftası, yalnızca Salı (25 Ağu) değişiyor: FM'de `cur`, plan `plan`.
+    fn wrote_tuesday(today: NaiveDate, cur: [u16; 3], plan: [u16; 3]) -> Outcome {
+        let mut current = vec![[300u16; 3]; 7];
+        let mut planned = current.clone();
+        current[1] = cur;
+        planned[1] = plan;
+        Outcome {
+            today: Some(today),
+            weeks: vec![live_training::WeekPreview {
+                start: d(24),
+                name: String::new(),
+                kind: crate::planner::WeekKind::Season,
+                rest: false,
+                matches: 0,
+                focus: String::new(),
+                current,
+                planned,
+                editable: [true; 7],
+                written: 1,
+            }],
+            written_days: 1,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn plan_changes_are_not_counted_as_fm_reverts() {
+        // oyun duraklatılmış, kullanıcı ayarı oynatıyor: her tam çalışma Salı'yı yeni plana yazar, FM dokunmaz
+        let mut k = KeepState::default();
+        let plans = [[0u16, 1, 2], [3, 4, 5], [6, 7, 100], [0, 1, 2], [3, 4, 5], [6, 7, 100]];
+        let mut fm = [300u16, 300, 300];
+        for p in plans {
+            let r = k.note_written(&wrote_tuesday(d(23), fm, p), true);
+            assert_eq!(r.len(), 1);
+            assert_ne!(r[0].fm_changed, Some(true), "FM'de uygulamanın son yazdığı duruyor");
+            assert!(!r[0].gave_up);
+            fm = p; // FM'de artık uygulamanın yazdığı var
+        }
+        assert!(k.given_up.is_empty() && k.revert_counts.is_empty());
+    }
+
+    #[test]
+    fn real_fm_reverts_give_up_and_reset() {
+        let mut k = KeepState::default();
+        let plan = [0u16, 1, 2];
+        k.note_written(&wrote_tuesday(d(23), [300, 300, 300], plan), true); // ilk yazma: bilinmiyor
+        // FM her seferinde kendi hâline döndürüyor
+        for i in 1..=4 {
+            let r = k.note_written(&wrote_tuesday(d(23), [100, 101, 300], plan), true);
+            assert_eq!(r[0].fm_changed, Some(true));
+            assert_eq!(r[0].gave_up, i == 4, "4. gerçek geri almada bırakılır");
+        }
+        assert!(k.leave().contains(&d(25)));
+        // ayar/TE değişince sıfırlanır
+        k.set_plan_key(1);
+        assert!(k.leave().is_empty() && k.revert_counts.is_empty());
+        // yeniden bırakılmış olsun; elle yazma o günü bırakılanlardan çıkarır
+        k.given_up.insert(d(25), d(23));
+        k.note_written(&wrote_tuesday(d(23), [100, 101, 300], plan), false);
+        assert!(k.leave().is_empty());
+        // oyun günü değişince bırakılan gün yeniden korunur
+        k.given_up.insert(d(25), d(23));
+        k.prune(d(24));
+        assert!(k.leave().is_empty());
+    }
+
+    #[test]
+    fn write_for_a_team_switched_away_keeps_its_recovery_slots() {
+        let mut k = KeepState::default();
+        k.note_written(&wrote_tuesday(d(23), [300, 300, 300], [301, 300, 300]), true);
+        assert!(k.app_recovery.contains(&(d(25), 0)));
+    }
+
+    #[test]
+    fn give_up_is_logged_and_translated() {
+        let mut live = LiveState::default();
+        let at = chrono::Local::now();
+        crate::i18n::set(crate::i18n::Lang::Fr);
+        live.record_give_up("mer. 26 août", at);
+        crate::i18n::set(crate::i18n::Lang::En);
+        assert!(live.auto_events[0].text.contains("L'adjoint FM modifie sans cesse mer. 26 août"), "{}", live.auto_events[0].text);
+        assert!(live.log[0].auto);
+        live.record_give_up("Wed 26 Aug", at);
+        assert!(live.log[0].text.starts_with("FM keeps overriding Wed 26 Aug"));
+    }
+
+    #[test]
+    fn fast_mode_needs_a_writable_connection() {
+        let mut live = LiveState::default();
+        live.connected = true;
+        live.date_changed = true;
+        assert!(live.fast_auto_wait().is_some());
+        live.untested_build = true; // salt okuma: otomatik iş çalışmaz, hızlı yenileme de yok
+        assert!(live.fast_auto_wait().is_none());
+    }
+
+    #[test]
+    fn auto_interval_is_fast_on_sunday_and_after_a_date_change() {
+        use std::time::Duration as D;
+        let sun = NaiveDate::from_ymd_opt(2026, 8, 23).unwrap();
+        let mon = NaiveDate::from_ymd_opt(2026, 8, 24).unwrap();
+        assert_eq!(auto_interval(Some(sun), false, true), D::from_secs(1));
+        assert_eq!(auto_interval(Some(sun), false, false), D::from_secs(8), "yarınki hafta kapalı/dinlenme: hızlı değil");
+        assert_eq!(auto_interval(Some(mon), false, true), D::from_secs(8));
+        assert_eq!(auto_interval(None, false, true), D::from_secs(8));
+        assert_eq!(auto_interval(Some(mon), true, false), D::ZERO);
+        assert_eq!(auto_interval(None, true, false), D::ZERO);
     }
 
     #[test]

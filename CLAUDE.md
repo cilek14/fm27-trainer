@@ -87,6 +87,54 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
   doğrulandı: 17 Ağu 2027'nin 3. seansı kod 236 = "Geçiş Oyunu – Pres" (`Transition - Press`). Aşağıdaki upstream
   notundaki "200–228 Footballing Development" **yanlış**. FM'nin kendi (geçmiş sezon) takviminde tabloda olmayan
   **209** görüldü (A takım, Nisan–Mayıs 2027, 4 gün); anlamı bilinmiyor, "Bu hafta" onu koduyla gösterir.
+- **Yarı profesyonel kulüplerde kilitli slotlar**: FM'nin "Yok" gösterdiği, kullanıcının değiştiremediği slotlar
+  kod 600'dür (Not Available). Uygulama (`live_training::fit_to_open_slots`) ve agent (`set_week`) bunlara yazmaz,
+  600 olmayan slota da 600 yazmaz; üç slotu 600 olan gün düzenlenemez, kilitli slota düşen antrenman seansı aynı
+  haftanın açık bir günündeki Rest slotuna taşınır (ayrıntılar ve yer yoksa ne olduğu aşağıda). **Canlı test edildi** (2 Ara 2026,
+  Steam 26797085 Windows, Maidenhead United test save'i, 12 Ağu 2026): `train --write` 26 gün yazdı, gelecekteki 17
+  adet 600 slotunun hepsi değişmedi, FM ekranında doğrulandı, takvim `set_week` ile birebir geri yüklendi. Test
+  edilmedi: kısmen kilitli maçsız gün, oyun ilerleyince kalıcılık. Açık: FM uzak haftaları açık gösterip yaklaşınca
+  bazı günleri sonradan 600 yapıyor (20/22/24 Tem: 13 Tem'de dolu, sonra Yok); o günlere önceden yazılan seanslar düşer.
+  Kilitli günler hafta gününe göre sabit değil (çoğu hafta Pzt/Çar/Cum, Çarşamba maçlı haftada Sal/Cum/Paz), bu
+  yüzden tahmin yapılmıyor; yalnızca FM'nin gösterdiği 600'ler kullanılır. Kilitli slotlardaki seanslar öncelik
+  sırasıyla (`session_rank`: en zayıf taktik alan, sonra maç hazırlığı, gelişim, kondisyon) önce antrenman/maç öncesi
+  günlerin Rest slotlarına, yer yoksa bir antrenman günündeki daha az önemli bir seansın yerine konur (o da yoksa
+  düşer). Maç öncesi güne ağır kondisyon (303/304) hiç konmaz; `Load::Light` haftasında (`WeekPlan.load`, kadro
+  yorgunluğu/sıkışık hafta dahil) maç öncesi günün bilerek bırakılan Rest slotu doldurulmaz; 600'lü haftalarda Tactical Area
+  ilerleme tahmini yalnızca takvime gerçekten giren seanslardan hesaplanır. 600 olmayan (profesyonel) kulüplerde
+  dağıtım hiçbir şey değiştirmez (`fit_to_open_slots` erken döner). Canlı test edilmedi. Dağıtımda eşit önceliklilerden haftada henüz olmayan taktik alan, zaten
+  bulunandan önce yerleşir (sıra: kademe, haftada var mı, açık; canlı vaka 24 Ağu: LoE iki kez, IPS yok). Kondisyon
+  tabanı: planlayıcı haftaya kondisyon (302/303/304/322) koyduysa son hâlde en az biri kalır; kilitli güne düşmüşse
+  önce o yerleşir (Rest slotu, yoksa en az önemli kondisyon dışı antrenman seansının yeri), haftanın son kondisyon
+  seansı hiçbir seansla değiştirilmez.
+- **FM'nin haftalık yeniden kurulumu ve otomatik koruma** (2 Ara 2026, Steam 26797085 Windows, Maidenhead test save'i,
+  19→26 Ağu 2026, uygulama kapalı, 0,4 sn'de bir salt okuma): FM antrenman takvimini haftada bir kez, **pazar günü
+  (pazartesiye geçmeden ~6 sn önce)** yeniden kurar: başlayan haftayı ve sonrakini; sonraki haftanın 600 kilitlerini o
+  an koyar. Diğer günler seanslara dokunmaz; ≥ 1 gün önceden yazılan plan korunup işlendi. Bu yüzden otomatik koruma
+  (`live.rs`, `auto_interval`) oyun tarihi pazarken 1 sn'de bir, tarih değişince hemen, diğer günler 8 sn'de bir
+  çalışır (koşullar aşağıda). Takvim bloğu agent'ta önbellekte
+  (`State.training_block`), tekrar okumada heap taraması yok. Ayrıca FM, yazmadan sonraki ilk gün geçişinde uygulamanın
+  yazdığı her Recovery'yi (301) Rest'e (300) çevirdi (7 gelecek gün, nedeni bilinmiyor); ping-pong olmasın diye
+  **yalnızca otomatik korumada ve yalnızca uygulamanın daha önce 301 yazdığı slotta** (`KeepState.app_recovery`, takım
+  başına, `recovery_written`) FM'nin 300'ü kabul edilir (`keep_fm_rest_for_recovery`). FM şablonunda 300 olan bir
+  slota planlanan 301 (profesyonel kulüp, ilk yazma, elle yazma) normal yazılır. Maliyet: `select` yalnızca seçim
+  agent'ta değiştiyse/yeniden bağlanınca gönderilir (`agent_choice`; her `select` staff listesini iki kez tarar);
+  hızlı mod yalnızca yarın başlayan hafta düzenlenebilirse (`next_week_open`) ve yazma açıkken (salt okuma /
+  `FM27_SNAPSHOT` değil) açılır; arada yalnızca `training_weeks` okunup takvim özeti (`calendar_hash`) karşılaştırılır,
+  tam planlama/yazma özet ya da tarih değişince ve en az 8 sn'de bir (`FULL_AUTO_EVERY`); arayüz sabit 500 ms yerine
+  sıradaki çalışmanın zamanında uyanır (`fast_auto_wait`). Ping-pong freni: uygulama her gün için en son yazdığı kodları
+  tutar (`KeepState.last_written`); yalnızca FM'de okunan değer bundan farklıysa (FM gerçekten değiştirdiyse) geri alma
+  sayılır, plan değiştiği için (ayar, yük, kamp, TE) yapılan yazma sayılmaz ve "FM değiştirdi" olayı da çıkmaz. FM
+  aynı günü bir oyun günü içinde 3'ten fazla geri alırsa (`note_revert`, `MAX_REVERTS_PER_DAY`) otomatik koruma o
+  günü o oyun günü boyunca bırakır (`AutoKeep.leave`, FM'nin hâli kalır), kayıt ve olay listesinde "FM … gününü
+  sürekli değiştiriyor" yazar. Planlayıcı ayarları ya da TE değişince (`plan_key`) sayaç ve bırakılan günler
+  sıfırlanır; elle yazma yazdığı günleri bırakılanlardan çıkarır. `select` atlanırken her işte `ping` pid'i
+  karşılaştırılır (`agent_pid`): FM yeniden başladıysa (macOS'ta modül seçimi unutur) yine `select` gönderilir.
+  **Kalan riskler:** 20 sn'lik bağlantı yenilemesi (`refresh`: select + club + kadro + all_squads + ping) çalışırken
+  `busy()` otomatik işi bekletir; ~6 sn'lik pazar penceresine denk gelirse o hafta kaçabilir. Oyun çok hızlı
+  ilerlerken (pazar → pazartesi 1 sn'den kısa) FM'nin pazar kurulumu tarih dönmeden yakalanamaz; pazartesi kaybolabilir
+  (tarih değişince hemen çalışılır, salı ve sonrası korunur). Hızlı modun pazar yeniden kurulumunu tarih dönmeden
+  yakaladığı canlı test edilmedi.
 
 ## Upstream teknik notları (Hollandaca, referans)
 

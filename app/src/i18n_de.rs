@@ -823,6 +823,10 @@ pub fn translate_dynamic(en: String) -> String {
     if let Some(n) = en.strip_prefix("Tactical understanding put back to 100% for ").and_then(|r| r.strip_suffix(" players (FM had let it drop).")) {
         return format!("Taktisches Verständnis für {n} Spieler auf 100 % zurückgesetzt.");
     }
+    // "[HH:MM · ]FM keeps overriding <dag>: left as FM has it" (otomatik koruma o günü bıraktı)
+    if let Some((pre, day)) = en.split_once("FM keeps overriding ").and_then(|(p, r)| r.strip_suffix(": left as FM has it").map(|d| (p, d))) {
+        return format!("{pre}FM-Co-Trainer ändert {day} immer wieder: Tag bleibt wie in FM");
+    }
     if let Some((hhmm, day)) = en.split_once(" · FM assistant changed ").and_then(|(h, r)| r.strip_suffix(", reverted").map(|d| (h, d))) {
         return format!("{hhmm} · FM-Co-Trainer änderte {day}, zurückgesetzt");
     }
