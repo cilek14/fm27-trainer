@@ -117,6 +117,8 @@ pub struct WeekPlan {
     pub projected: Vec<(Factor, f32)>,
     /// Voorgestelde naam om het schema in FM op te slaan.
     pub schedule_name: String,
+    /// Bu haftada gerçekten uygulanan yük (kadro yorgunsa / sıkışık haftada ayardan farklı `Light` olabilir).
+    pub load: Load,
 }
 
 /// Hoeveel rust het plan geeft. `Balanced` is het plan zoals het altijd was.
@@ -1036,6 +1038,7 @@ pub fn plan_week(
         notes,
         projected: Vec::new(),
         schedule_name,
+        load: settings.load,
     }
 }
 
