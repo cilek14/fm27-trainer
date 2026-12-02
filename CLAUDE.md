@@ -95,6 +95,12 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
   adet 600 slotunun hepsi değişmedi, FM ekranında doğrulandı, takvim `set_week` ile birebir geri yüklendi. Test
   edilmedi: kısmen kilitli maçsız gün, oyun ilerleyince kalıcılık. Açık: FM uzak haftaları açık gösterip yaklaşınca
   bazı günleri sonradan 600 yapıyor (20/22/24 Tem: 13 Tem'de dolu, sonra Yok); o günlere önceden yazılan seanslar düşer.
+  Kilitli günler hafta gününe göre sabit değil (çoğu hafta Pzt/Çar/Cum, Çarşamba maçlı haftada Sal/Cum/Paz), bu
+  yüzden tahmin yapılmıyor; yalnızca FM'nin gösterdiği 600'ler kullanılır. Kilitli slotlardaki seanslar öncelik
+  sırasıyla (`session_rank`: en zayıf taktik alan, sonra maç hazırlığı, gelişim, kondisyon) önce antrenman/maç öncesi
+  günlerin Rest slotlarına, yer yoksa daha az önemli bir seansın yerine konur; 600'lü haftalarda Tactical Area
+  ilerleme tahmini yalnızca takvime gerçekten giren seanslardan hesaplanır. 600 olmayan (profesyonel) kulüplerde
+  davranış değişmedi. Canlı test edilmedi.
 
 ## Upstream teknik notları (Hollandaca, referans)
 

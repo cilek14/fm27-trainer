@@ -648,7 +648,7 @@ impl WeekState<'_> {
     }
 }
 
-fn deficit(score: f32) -> f32 {
+pub(crate) fn deficit(score: f32) -> f32 {
     (100.0 - score).max(3.0).powf(1.3)
 }
 

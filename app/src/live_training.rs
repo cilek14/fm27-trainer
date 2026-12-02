@@ -213,19 +213,6 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
         let kind = classify_week_kind(*start, match_count, name, weeks_since_holiday, has_holiday_in_cal);
         let cw = CalendarWeek { start: *start, kind, matches, note: String::new() };
         let plan = planner::plan_week(&cw, prev_sun, next_mon, &proj, settings, upcoming_no);
-        // geschatte vooruitgang: de volgende week mikt op wat dan het zwakst is
-        for f in crate::model::Factor::TACTICAL_AREAS {
-            let n = plan.targets.iter().find(|(x, _)| *x == f).map(|(_, n)| *n).unwrap_or(0);
-            let mut v = proj.get(f);
-            for _ in 0..n {
-                v += settings.gain_per_session * (1.0 - v / 105.0).max(0.0);
-            }
-            if n == 0 {
-                v -= settings.decay_per_week;
-            }
-            proj.set(f, v);
-        }
-
         let mut planned = cur.clone();
         let mut editable = [false; 7];
         for d in 0..7 {
@@ -245,7 +232,22 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
         }
         // FM'nin kilitli "Yok" slotları (600) FM'de kalır; oraya planlanan seanslar açık Rest slotlarına
         let roles: Vec<planner::DayRole> = plan.days.iter().map(|d| d.role).collect();
-        fit_to_open_slots(cur, &mut planned, &mut editable, &roles);
+        let rank = |c: u16| session_rank(c, &proj, settings);
+        fit_to_open_slots(cur, &mut planned, &mut editable, &roles, &rank);
+        // geschatte vooruitgang: de volgende week mikt op wat dan het zwakst is. Met kilitli slotlar telt
+        // alleen wat echt in de kalender komt; zonder 600 blijft het de planning (zoals vroeger).
+        let targets = if cur.iter().flatten().any(|c| *c == 600) { area_counts(&planned) } else { plan.targets.clone() };
+        for f in crate::model::Factor::TACTICAL_AREAS {
+            let n = targets.iter().find(|(x, _)| *x == f).map(|(_, n)| *n).unwrap_or(0);
+            let mut v = proj.get(f);
+            for _ in 0..n {
+                v += settings.gain_per_session * (1.0 - v / 105.0).max(0.0);
+            }
+            if n == 0 {
+                v -= settings.decay_per_week;
+            }
+            proj.set(f, v);
+        }
         let mut written = 0;
         if write && !skip.contains(start) && planned != *cur {
             let req = json!({
@@ -273,16 +275,58 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
     Ok(out)
 }
 
+/// Taktik alan seanslarının sayısı (planlayıcının `targets` biçiminde), son kodlardan.
+fn area_counts(planned: &[[u16; 3]]) -> Vec<(model::Factor, u32)> {
+    model::Factor::TACTICAL_AREAS
+        .iter()
+        .map(|f| {
+            let n = planned.iter().flatten().filter(|c| model::session_by_code(**c) == Some(f.label())).count();
+            (*f, n as u32)
+        })
+        .filter(|(_, n)| *n > 0)
+        .collect()
+}
+
+/// Bir seansın önceliği (küçük = önemli): önce taktik alanlar (planlayıcının açığı × taktik ağırlığı büyük
+/// olan önce), sonra maç hazırlığı, gelişim, kondisyon, takım ruhu.
+pub(crate) fn session_rank(code: u16, eff: &Effectiveness, settings: &PlannerSettings) -> (u8, f32) {
+    match code {
+        0..=7 => {
+            let area = model::session_by_code(code)
+                .and_then(|n| model::Factor::TACTICAL_AREAS.iter().find(|f| f.label() == n).copied());
+            let need = area.map_or(0.0, |f| planner::deficit(eff.get(f)) * settings.tactic_mode.weight(f));
+            (0, -need)
+        }
+        100..=108 => (1, 0.0),
+        200..=299 => (2, 0.0),
+        302..=304 | 322 => (3, 0.0),
+        400 | 401 => (4, 0.0),
+        _ => (5, 0.0),
+    }
+}
+
 /// Yarı profesyonel kulüplerde FM bazı slotları "Yok" (kod 600, Not Available) olarak kilitler: kullanıcı
 /// değiştiremez, FM yazılanı geri alır. Bu slotlar plan sonrası yine 600 olur; üç slotu da 600 olan gün
 /// düzenlenemez (FM'nin günü). Kilitli slota planlanmış antrenman seansları (dinlenme/toparlanma değil)
-/// plan sırasıyla, aynı haftanın açık ve düzenlenebilir bir antrenman gününde (`DayRole::Training`)
-/// planın Rest (300) bıraktığı slota taşınır: aynı günde iki kez değil, `max_per_week` aşılmadan. Yer
-/// yoksa seans düşer.
-pub(crate) fn fit_to_open_slots(cur: &[[u16; 3]], planned: &mut [[u16; 3]], editable: &mut [bool; 7], roles: &[planner::DayRole]) {
+/// öncelik sırasıyla (`rank`, küçük = önemli) aynı haftanın açık, düzenlenebilir slotlarına dağıtılır:
+/// 1. antrenman günlerinde (`DayRole::Training`), sonra maçtan önceki günde (`PreMatch`) planın Rest (300)
+///    bıraktığı slot;
+/// 2. yer yoksa bir antrenman günündeki daha az önemli bir antrenman seansının yeri (o seans düşer).
+///
+/// Aynı günde iki kez değil, `max_per_week` aşılmadan; maç sonrası/toparlanma günleri ve maç hazırlığı
+/// günleri (PreMatch'teki seanslar) korunur. 600 yoksa hiçbir şey değişmez.
+pub(crate) fn fit_to_open_slots(
+    cur: &[[u16; 3]],
+    planned: &mut [[u16; 3]],
+    editable: &mut [bool; 7],
+    roles: &[planner::DayRole],
+    rank: &dyn Fn(u16) -> (u8, f32),
+) {
+    use planner::DayRole;
+    let n = 7.min(cur.len()).min(planned.len());
     let is_training = |c: u16| !matches!(c, 300 | 301 | 320 | 321 | 402 | 500 | 600);
     let mut displaced = Vec::new();
-    for d in 0..7.min(cur.len()).min(planned.len()) {
+    for d in 0..n {
         for s in 0..3 {
             if cur[d][s] != 600 {
                 continue;
@@ -296,21 +340,38 @@ pub(crate) fn fit_to_open_slots(cur: &[[u16; 3]], planned: &mut [[u16; 3]], edit
             editable[d] = false;
         }
     }
+    if displaced.is_empty() {
+        return;
+    }
+    let cmp = |a: &u16, b: &u16| rank(*a).partial_cmp(&rank(*b)).unwrap_or(std::cmp::Ordering::Equal);
+    displaced.sort_by(cmp);
     let max_per_week = |c: u16| -> usize {
         model::session_by_code(c)
             .and_then(|n| model::SESSIONS.iter().find(|s| s.name == n))
             .map_or(usize::MAX, |s| s.max_per_week.max(0) as usize)
     };
+    let open = |d: usize, s: usize| editable[d] && cur[d][s] != 600;
     for code in displaced {
         let used = planned.iter().flatten().filter(|c| **c == code).count();
         if used >= max_per_week(code) {
             continue;
         }
-        let spot = (0..7.min(planned.len())).find_map(|d| {
-            if !editable[d] || roles.get(d) != Some(&planner::DayRole::Training) || planned[d].contains(&code) {
-                return None;
-            }
-            (0..3).find(|&s| cur[d][s] != 600 && planned[d][s] == 300).map(|s| (d, s))
+        let free = |role: DayRole, planned: &[[u16; 3]]| {
+            (0..n).find_map(|d| {
+                if roles.get(d) != Some(&role) || planned[d].contains(&code) {
+                    return None;
+                }
+                (0..3).find(|&s| open(d, s) && planned[d][s] == 300).map(|s| (d, s))
+            })
+        };
+        let spot = free(DayRole::Training, planned).or_else(|| free(DayRole::PreMatch, planned)).or_else(|| {
+            // en az önemli seansın yeri, yalnızca yerine konan daha önemliyse
+            (0..n)
+                .filter(|&d| roles.get(d) == Some(&DayRole::Training) && !planned[d].contains(&code))
+                .flat_map(|d| (0..3).map(move |s| (d, s)))
+                .filter(|&(d, s)| open(d, s) && is_training(planned[d][s]))
+                .filter(|&(d, s)| cmp(&code, &planned[d][s]) == std::cmp::Ordering::Less)
+                .max_by(|a, b| cmp(&planned[a.0][a.1], &planned[b.0][b.1]))
         });
         if let Some((d, s)) = spot {
             planned[d][s] = code;
@@ -388,6 +449,11 @@ mod tests {
 
     const T: DayRole = DayRole::Training;
 
+    /// Gelijke prioriteit per tier (codevolgorde binnen een tier telt niet).
+    fn flat(c: u16) -> (u8, f32) {
+        session_rank(c, &Effectiveness::default(), &PlannerSettings::default())
+    }
+
     #[test]
     fn locked_600_slots_stay_600() {
         let cur = vec![[300, 300, 300], [0, 600, 600], [300, 300, 300], [300, 300, 300], [300, 300, 300], [300, 500, 300], [300, 300, 300]];
@@ -395,7 +461,7 @@ mod tests {
         planned[1] = [0, 101, 303];
         let mut ed = [true; 7];
         ed[5] = false;
-        fit_to_open_slots(&cur, &mut planned, &mut ed, &[T; 7]);
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &[T; 7], &flat);
         assert_eq!(planned[1], [0, 600, 600]);
         assert!(ed[1], "slot 1 is open");
     }
@@ -405,7 +471,7 @@ mod tests {
         let cur = vec![[600, 600, 600]; 7];
         let mut planned = vec![[1, 2, 3]; 7];
         let mut ed = [true; 7];
-        fit_to_open_slots(&cur, &mut planned, &mut ed, &[T; 7]);
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &[T; 7], &flat);
         assert_eq!(ed, [false; 7]);
         assert!(planned.iter().all(|d| *d == [600, 600, 600]));
     }
@@ -421,7 +487,7 @@ mod tests {
         let mut ed = [true; 7];
         let mut roles = [T; 7];
         roles[2] = DayRole::PreMatch;
-        fit_to_open_slots(&cur, &mut planned, &mut ed, &roles);
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &roles, &flat);
         assert_eq!(planned[1], [600, 600, 600]);
         assert_eq!(planned[2], [1, 300, 300]);
         assert_eq!(planned[0], [2, 300, 300], "eerste open trainingsdag met Rest");
@@ -437,12 +503,77 @@ mod tests {
         planned[1] = [4, 600, 600];
         planned[3] = [4, 300, 300];
         let mut ed = [true; 7];
-        fit_to_open_slots(&cur, &mut planned, &mut ed, &[T; 7]);
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &[T; 7], &flat);
         assert_eq!(planned[3], [4, 300, 300], "LoE staat er al: niet nog eens");
         assert!(ed[3] && !ed[0]);
     }
 
     #[test]
+    fn pro_club_without_600_is_unchanged() {
+        let cur = vec![[300, 300, 300], [0, 101, 300], [300, 500, 300], [301, 300, 300], [3, 4, 300], [100, 300, 300], [300, 500, 300]];
+        let mut planned = cur.clone();
+        planned[1] = [5, 6, 300];
+        planned[3] = [301, 300, 300];
+        let before = planned.clone();
+        let mut ed = [true; 7];
+        ed[2] = false;
+        ed[6] = false;
+        let roles = [T, T, DayRole::Match, DayRole::PostMatch, T, DayRole::PreMatch, DayRole::Match];
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &roles, &flat);
+        assert_eq!(planned, before);
+        assert_eq!(ed, [true, true, false, true, true, true, false]);
+    }
+
+    #[test]
+    fn important_session_replaces_less_important_when_full() {
+        // Pzt kilitli, Sal tek antrenman günü ve dolu: taktik seans (öncelikli) gelişim seansını iter
+        let mut cur = vec![[300, 300, 300]; 7];
+        cur[0] = [600, 600, 600];
+        let mut planned = cur.clone();
+        planned[0] = [2, 101, 600];
+        planned[1] = [0, 200, 230];
+        let mut ed = [true; 7];
+        let mut roles = [DayRole::Recovery; 7];
+        roles[0] = T;
+        roles[1] = T;
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &roles, &flat);
+        assert_eq!(planned[0], [600, 600, 600]);
+        assert!(planned[1].contains(&0) && planned[1].contains(&2), "{:?}", planned[1]);
+        assert!(planned[1].contains(&101), "maç hazırlığı gelişimden önemli: {:?}", planned[1]);
+        assert!(planned.iter().skip(2).all(|d| *d == [300, 300, 300]), "toparlanma günleri korunur");
+    }
+
+    #[test]
+    fn weakest_area_wins_the_last_open_slot() {
+        let mut cur = vec![[300, 300, 300]; 7];
+        cur[0] = [600, 600, 600];
+        let mut planned = cur.clone();
+        planned[0] = [0, 2, 600]; // Passing Style, Chance Creation
+        let mut ed = [true; 7];
+        let mut roles = [DayRole::Recovery; 7];
+        roles[0] = T;
+        roles[1] = T;
+        planned[1] = [5, 6, 300]; // tek boş slot
+        let mut eff = Effectiveness::default();
+        eff.set(model::Factor::PassingStyle, 90.0);
+        eff.set(model::Factor::ChanceCreation, 20.0);
+        let settings = PlannerSettings::default();
+        let rank = |c: u16| session_rank(c, &eff, &settings);
+        fit_to_open_slots(&cur, &mut planned, &mut ed, &roles, &rank);
+        assert!(planned[1].contains(&2), "zayıf alan (CC) yer alır: {:?}", planned[1]);
+    }
+
+    #[test]
+    fn area_counts_from_final_codes() {
+        let planned = vec![[0, 0, 600], [2, 101, 300], [600, 600, 600]];
+        let c = area_counts(&planned);
+        assert!(c.contains(&(model::Factor::PassingStyle, 2)));
+        assert!(c.contains(&(model::Factor::ChanceCreation, 1)));
+        assert_eq!(c.len(), 2);
+    }
+
+    #[test
+]
     fn classify_week_kind_detects_holiday_transition_and_summer_leagues() {
         let aug_early = NaiveDate::from_ymd_opt(2027, 8, 2).unwrap();
         assert_eq!(
