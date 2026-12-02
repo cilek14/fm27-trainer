@@ -234,6 +234,7 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
         let roles: Vec<planner::DayRole> = plan.days.iter().map(|d| d.role).collect();
         let rank = |c: u16| session_rank(c, &proj, settings);
         fit_to_open_slots(cur, &mut planned, &mut editable, &roles, &rank);
+        keep_fm_rest_for_recovery(cur, &mut planned);
         // geschatte vooruitgang: de volgende week mikt op wat dan het zwakst is. Met kilitli slotlar telt
         // alleen wat echt in de kalender komt; zonder 600 blijft het de planning (zoals vroeger).
         let targets = if cur.iter().flatten().any(|c| *c == 600) { area_counts(&planned) } else { plan.targets.clone() };
@@ -273,6 +274,19 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
         });
     }
     Ok(out)
+}
+
+/// FM, uygulamanın planladığı Recovery (301) slotlarını ilk gün geçişinde Rest'e (300) çeviriyor
+/// (canlı ölçüm, yarı profesyonel kulüp; nedeni bilinmiyor). Otomatik koruma bununla gün gün
+/// ping-pong oynamasın: FM'de 300 olan yerde planlanan 301 kabul edilir, 300 kalır. Yalnızca bu çift.
+pub(crate) fn keep_fm_rest_for_recovery(cur: &[[u16; 3]], planned: &mut [[u16; 3]]) {
+    for (c, p) in cur.iter().zip(planned.iter_mut()) {
+        for s in 0..3 {
+            if c[s] == 300 && p[s] == 301 {
+                p[s] = 300;
+            }
+        }
+    }
 }
 
 /// Taktik alan seanslarının sayısı (planlayıcının `targets` biçiminde), son kodlardan.
@@ -476,6 +490,16 @@ mod tests {
     /// Gelijke prioriteit per tier (codevolgorde binnen een tier telt niet).
     fn flat(c: u16) -> (u8, f32) {
         session_rank(c, &Effectiveness::default(), &PlannerSettings::default())
+    }
+
+    #[test]
+    fn fm_rest_is_accepted_for_planned_recovery() {
+        let cur = vec![[300, 300, 300], [301, 300, 0], [300, 300, 300]];
+        let mut planned = vec![[0, 301, 301], [301, 301, 301], [301, 300, 300]];
+        keep_fm_rest_for_recovery(&cur, &mut planned);
+        assert_eq!(planned[0], [0, 300, 300], "FM'nin Rest'i kalır");
+        assert_eq!(planned[1], [301, 300, 301], "yalnızca 300 → 301 çifti; 0 olan slota 301 yazılır");
+        assert_eq!(planned[2], [300, 300, 300]);
     }
 
     #[test]

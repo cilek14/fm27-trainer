@@ -112,6 +112,22 @@ pub struct LiveState {
     /// gösterilen takvim önbellekten geldi: arka planda bir kez salt okuyarak tazele
     training_stale: bool,
     last_poll: Option<Instant>,
+    /// oyun tarihi son okumada değişti: otomatik koruma 8 sn beklemeden hemen çalışır
+    date_changed: bool,
+}
+
+/// Otomatik korumanın aralığı. FM takvimi haftada bir, pazar günü (pazartesiye geçmeden ~6 sn önce)
+/// yeniden kurar; o an 1 sn'de bir okuyup yazılır ki tarih dönmeden plan geri gelsin. Tarih değişince
+/// hemen çalışır (hızlı ilerlemede salı da kaybolmasın). Diğer günler 8 sn.
+pub fn auto_interval(game_date: Option<NaiveDate>, date_changed: bool) -> std::time::Duration {
+    use chrono::Datelike;
+    if date_changed {
+        std::time::Duration::ZERO
+    } else if game_date.is_some_and(|d| d.weekday() == chrono::Weekday::Sun) {
+        std::time::Duration::from_secs(1)
+    } else {
+        std::time::Duration::from_secs(8)
+    }
 }
 
 impl Default for LiveState {
@@ -138,6 +154,7 @@ impl Default for LiveState {
             tactics_error: String::new(),
             teams: None,
             choice: (None, None),
+            date_changed: false,
             youth_dev_mode: true,
             tactics_rx: None,
             rx: None,
@@ -192,6 +209,11 @@ fn short_result(v: &Value) -> String {
 }
 
 impl LiveState {
+    /// Otomatik koruma hızlı modda mı (pazar ya da tarih yeni değişti): arayüz daha sık yenilenmeli.
+    pub fn fast_auto(&self) -> bool {
+        self.connected && auto_interval(self.game_today, self.date_changed) < std::time::Duration::from_secs(8)
+    }
+
     pub fn busy(&self) -> bool {
         self.rx.is_some() || self.train_rx.is_some()
     }
@@ -541,6 +563,9 @@ impl LiveState {
                             self.train_error = false;
                         }
                         if o.today.is_some() {
+                            if self.game_today.is_some() && self.game_today != o.today {
+                                self.date_changed = true;
+                            }
                             self.game_today = o.today;
                         }
                         self.training = Some(o);
@@ -582,8 +607,10 @@ impl LiveState {
             self.last_overview = Some(Instant::now());
             self.training_job(ctx, eff, settings, false, false, true);
         }
-        if auto && !snapshot && self.connected && !read_only && !self.busy() && self.last_auto.is_none_or(|t| t.elapsed().as_secs() >= 8) {
+        let every = auto_interval(self.game_today, self.date_changed);
+        if auto && !snapshot && self.connected && !read_only && !self.busy() && self.last_auto.is_none_or(|t| t.elapsed() >= every) {
             self.last_auto = Some(Instant::now());
+            self.date_changed = false;
             self.training_job(ctx, eff, settings, true, false, true);
         }
     }
@@ -601,6 +628,18 @@ mod tests {
         assert!(live.training_for(Some(1)).is_none(), "U19'un takvimi yokken A takımınki kullanılmamalı");
         live.team_cache.entry((None, Some(1))).or_default().training = Some(Outcome::default());
         assert!(live.training_for(Some(1)).is_some(), "önbellekteki U19 takvimi kullanılır");
+    }
+
+    #[test]
+    fn auto_interval_is_fast_on_sunday_and_after_a_date_change() {
+        use std::time::Duration as D;
+        let sun = NaiveDate::from_ymd_opt(2026, 8, 23).unwrap();
+        let mon = NaiveDate::from_ymd_opt(2026, 8, 24).unwrap();
+        assert_eq!(auto_interval(Some(sun), false), D::from_secs(1));
+        assert_eq!(auto_interval(Some(mon), false), D::from_secs(8));
+        assert_eq!(auto_interval(None, false), D::from_secs(8));
+        assert_eq!(auto_interval(Some(mon), true), D::ZERO);
+        assert_eq!(auto_interval(None, true), D::ZERO);
     }
 
     #[test]

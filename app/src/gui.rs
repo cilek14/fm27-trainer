@@ -4295,7 +4295,10 @@ impl eframe::App for App {
         self.render_camp_modal(ctx);
         self.toasts.show(ctx);
         let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
-        if minimized {
+        // pazar / tarih değişimi: otomatik koruma 1 sn'de bir çalışmalı (FM'nin haftalık yeniden kurulumu)
+        if self.settings.auto_training && self.live.fast_auto() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        } else if minimized {
             let wait = if auto_active {
                 std::time::Duration::from_millis(1500)
             } else {
