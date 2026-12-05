@@ -52,6 +52,7 @@ use std::path::{Path, PathBuf};
 pub enum FmSource {
     Running,
     Steam,
+    #[cfg_attr(not(windows), allow(dead_code))]
     GamePass,
     Saved,
 }
@@ -100,6 +101,66 @@ pub fn running_fm_dir() -> Option<PathBuf> {
     fm_dir_from_exe(Path::new(&exe))
 }
 
+/// Linux (Proton): `/proc` içinde adı `fm.exe` olan süreç; klasörü komut satırındaki Windows yolundan
+/// (`Z:\home\...\fm.exe`), olmazsa çalışma klasöründen (agent fm.exe yolunu bulamazsa).
+#[cfg(target_os = "linux")]
+pub fn running_fm_dir() -> Option<PathBuf> {
+    // önce agent: eşlenen fm.exe dosyasının gerçek Linux yolu (argv `C:\` olsa da)
+    if let Some(d) = fm27_agent::fm_exe().and_then(|exe| fm_dir_from_exe(Path::new(&exe))) {
+        return Some(d);
+    }
+    for e in std::fs::read_dir("/proc").ok()?.flatten() {
+        let name = e.file_name();
+        if !name.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let p = e.path();
+        let comm = std::fs::read_to_string(p.join("comm")).unwrap_or_default();
+        let cmdline = std::fs::read(p.join("cmdline")).unwrap_or_default();
+        let argv0 = String::from_utf8_lossy(cmdline.split(|b| *b == 0).next().unwrap_or_default()).into_owned();
+        let is_fm = comm.trim().eq_ignore_ascii_case("fm.exe") || wine_path_file_name(&argv0).is_some_and(|n| n.eq_ignore_ascii_case("fm.exe"));
+        if !is_fm {
+            continue;
+        }
+        if let Some(d) = unix_path_from_wine(&argv0).and_then(|exe| fm_dir_from_exe(&exe)) {
+            return Some(d);
+        }
+        if let Ok(cwd) = std::fs::read_link(p.join("cwd"))
+            && is_fm_dir(&cwd)
+        {
+            return Some(cwd);
+        }
+    }
+    None
+}
+
+/// Linux: bağlantılar çözülerek karşılaştırılır (`~/.steam/steam` → `~/.local/share/Steam`). FM çalışıyor ama
+/// klasörü bulunamıyorsa güvenli taraf: çalışıyor say (DLL FM açıkken yazılmasın).
+#[cfg(target_os = "linux")]
+pub fn fm_running_from(dir: &Path) -> bool {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    match running_fm_dir() {
+        Some(r) => canon(&r) == canon(dir),
+        None => fm27_agent::fm_pid().is_some(),
+    }
+}
+
+/// Wine/Proton yolunun dosya adı (`\` ya da `/` ayraçlı).
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn wine_path_file_name(p: &str) -> Option<&str> {
+    p.rsplit(['\\', '/']).next().filter(|n| !n.is_empty())
+}
+
+/// Wine'ın `Z:\` sürücüsü kök dizindir: `Z:\home\u\fm.exe` → `/home/u/fm.exe`. Zaten Unix yoluysa olduğu gibi.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn unix_path_from_wine(p: &str) -> Option<PathBuf> {
+    if p.starts_with('/') {
+        return Some(PathBuf::from(p));
+    }
+    let rest = p.strip_prefix("Z:").or_else(|| p.strip_prefix("z:"))?;
+    Some(PathBuf::from(rest.replace('\\', "/")))
+}
+
 /// FM bu klasörden çalışıyor mu (kurulumdan hemen önce de sorulur).
 #[cfg(windows)]
 pub fn fm_running_from(dir: &Path) -> bool {
@@ -120,6 +181,180 @@ fn steam_path() -> Option<PathBuf> {
     }
     let n = (len as usize / 2).saturating_sub(1).min(buf.len());
     Some(PathBuf::from(String::from_utf16_lossy(&buf[..n]).replace('/', "\\")))
+}
+
+/// FM27'nin Steam uygulama numarası (`app/src/agent.rs` `STEAM_APP_ID` ile aynı): Proton öneki
+/// `steamapps/compatdata/<appid>/pfx` altında.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub const FM27_STEAM_APP_ID: &str = "4530370";
+
+/// Linux'ta Steam'in olası kökleri: yerel paket (`~/.steam/steam`, `~/.local/share/Steam`) ve Flatpak.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub fn linux_steam_roots(home: &Path) -> Vec<PathBuf> {
+    vec![
+        home.join(".steam").join("steam"),
+        home.join(".local").join("share").join("Steam"),
+        home.join(".var").join("app").join("com.valvesoftware.Steam").join(".local").join("share").join("Steam"),
+    ]
+}
+
+/// Steam köklerinin kitaplıkları: her kök ve `libraryfolders.vdf`'teki yollar. Aynı klasör (bağlantılar
+/// çözülerek) bir kez.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub fn steam_libraries(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut libs = Vec::new();
+    for root in roots {
+        if !root.is_dir() {
+            continue;
+        }
+        libs.push(root.clone());
+        for vdf in [root.join("steamapps").join("libraryfolders.vdf"), root.join("config").join("libraryfolders.vdf")] {
+            if let Ok(text) = std::fs::read_to_string(vdf) {
+                libs.extend(parse_library_folders(&text));
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    libs.into_iter().filter(|l| seen.insert(std::fs::canonicalize(l).unwrap_or_else(|_| l.clone()))).collect()
+}
+
+/// Kitaplıktaki FM27 klasörü (`steamapps/common/Football Manager 27`), gerçekten oradaysa.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn steam_fm_dir(lib: &Path) -> Option<PathBuf> {
+    Some(lib.join("steamapps").join("common").join("Football Manager 27")).filter(|d| is_fm_dir(d))
+}
+
+/// FM klasörünün kitaplığı: `<lib>/steamapps/common/Football Manager 27` → `<lib>`.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn library_of_fm_dir(fm: &Path) -> Option<PathBuf> {
+    let common = fm.parent()?;
+    let steamapps = common.parent()?;
+    (common.file_name()?.eq_ignore_ascii_case("common") && steamapps.file_name()?.eq_ignore_ascii_case("steamapps"))
+        .then(|| steamapps.parent().map(Path::to_path_buf))
+        .flatten()
+}
+
+/// Proton önekinde köprünün klasörü: C# eklentisi `ApplicationData\FM27 Trainer`'a yazar; Proton'da bu
+/// `<lib>/steamapps/compatdata/<appid>/pfx/drive_c/users/steamuser/AppData/Roaming/FM27 Trainer`'dır.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub fn proton_out_dir(lib: &Path) -> PathBuf {
+    lib.join("steamapps")
+        .join("compatdata")
+        .join(FM27_STEAM_APP_ID)
+        .join("pfx")
+        .join("drive_c")
+        .join("users")
+        .join("steamuser")
+        .join("AppData")
+        .join("Roaming")
+        .join("FM27 Trainer")
+}
+
+/// Köprü klasörü olan ilk kitaplık; önce FM'nin kurulu olduğu kitaplıklar (önek orada açılır). Önek
+/// (`pfx`) yoksa (FM Proton'la hiç çalışmadı) None.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub fn find_proton_out_dir(fm_dirs: &[PathBuf], libs: &[PathBuf]) -> Option<PathBuf> {
+    let preferred = fm_dirs.iter().filter_map(|d| library_of_fm_dir(d));
+    preferred.chain(libs.iter().cloned()).map(|l| proton_out_dir(&l)).find(|d| {
+        // .../pfx/drive_c/users/steamuser/AppData/Roaming/FM27 Trainer → 6 üstü `pfx`
+        d.ancestors().nth(6).is_some_and(Path::is_dir)
+    })
+}
+
+/// Linux'ta kullanıcının kayıtlı FM klasörü (`settings.fm_dir`): `bridge_out_dir` önce onun kitaplığına bakar.
+#[cfg(target_os = "linux")]
+static SAVED_FM_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Linux: `bridge_out_dir`'in son sonucu ve zamanı.
+#[cfg(target_os = "linux")]
+static OUT_DIR_CACHE: std::sync::Mutex<Option<(std::time::Instant, Option<PathBuf>)>> = std::sync::Mutex::new(None);
+
+/// Arayüz kayıtlı FM klasörünü bildirir (Linux'ta köprü klasörünü bulmak için; diğer sistemlerde etkisiz).
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+pub fn set_saved_fm_dir(_dir: Option<&Path>) {
+    #[cfg(target_os = "linux")]
+    if let Ok(mut g) = SAVED_FM_DIR.lock()
+        && g.as_deref() != _dir
+    {
+        *g = _dir.map(Path::to_path_buf);
+        if let Ok(mut c) = OUT_DIR_CACHE.lock() {
+            *c = None;
+        }
+    }
+}
+
+/// Köprü dosyalarının (`bepinex-*.json`) klasörü. Windows/macOS: uygulama klasörü (`data_dir`). Linux: FM
+/// Proton altında çalışır, köprü önekin içine yazar; bulunursa o klasör, yoksa `data_dir`. Sonuç 30 sn önbellekte.
+pub fn bridge_out_dir() -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        use std::time::{Duration, Instant};
+        if let Some(d) = std::env::var_os("FM27_BRIDGE_DIR").filter(|v| !v.is_empty()) {
+            return PathBuf::from(d);
+        }
+        // kilit sırası set_saved_fm_dir ile aynı kalsın diye kayıtlı klasör önbellek kilidinden önce okunur
+        let saved: Vec<PathBuf> = SAVED_FM_DIR.lock().ok().and_then(|g| g.clone()).into_iter().collect();
+        if let Ok(mut c) = OUT_DIR_CACHE.lock() {
+            if let Some((t, v)) = c.as_ref()
+                && t.elapsed() < Duration::from_secs(30)
+            {
+                return v.clone().unwrap_or_else(crate::data_dir);
+            }
+            let libs = steam_libraries(&linux_steam_roots(&crate::home()));
+            let mut fm_dirs = saved;
+            fm_dirs.extend(libs.iter().filter_map(|l| steam_fm_dir(l)));
+            let found = find_proton_out_dir(&fm_dirs, &libs);
+            *c = Some((Instant::now(), found.clone()));
+            return found.unwrap_or_else(crate::data_dir);
+        }
+    }
+    crate::data_dir()
+}
+
+/// Proton'da BepInEx'in yüklenmesi için gereken Steam başlatma seçeneği.
+pub const PROTON_LAUNCH_OPTION: &str = "WINEDLLOVERRIDES=\"winhttp=n,b\" %command%";
+
+/// Linux klasör seçici: rfd Linux'ta bağımlılık değil, masaüstünün aracı kullanılır (zenity, yoksa kdialog).
+/// Araç yoksa None; kullanıcı vazgeçerse `Some(None)`.
+#[cfg(target_os = "linux")]
+pub fn pick_folder_linux() -> Option<Option<PathBuf>> {
+    let title = crate::t!("FM27-map kiezen", "Choose FM27 folder", "FM klasörünü seç");
+    let tries: [(&str, Vec<String>); 2] = [
+        ("zenity", vec!["--file-selection".into(), "--directory".into(), format!("--title={title}")]),
+        ("kdialog", vec!["--getexistingdirectory".into(), crate::home().to_string_lossy().into_owned(), "--title".into(), title.into()]),
+    ];
+    for (tool, args) in tries {
+        let Ok(out) = std::process::Command::new(tool).args(&args).stdin(std::process::Stdio::null()).output() else { continue };
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        return Some((out.status.success() && !s.is_empty()).then(|| PathBuf::from(s)));
+    }
+    None
+}
+
+/// Linux: bütün FM27 kurulumları, sırayla: çalışan FM (Proton), Steam kitaplıkları, kayıtlı klasör.
+#[cfg(target_os = "linux")]
+pub fn find_fm_installs(saved: Option<&Path>) -> Vec<FmInstall> {
+    let mut list = Vec::new();
+    if let Some(d) = running_fm_dir() {
+        list.push(FmInstall { dir: d, source: FmSource::Running });
+    }
+    for lib in steam_libraries(&linux_steam_roots(&crate::home())) {
+        if let Some(d) = steam_fm_dir(&lib) {
+            list.push(FmInstall { dir: d, source: FmSource::Steam });
+        }
+    }
+    if let Some(d) = saved.filter(|d| is_fm_dir(d)) {
+        list.push(FmInstall { dir: d.to_path_buf(), source: FmSource::Saved });
+    }
+    dedup_installs_unix(list)
+}
+
+/// Linux'ta yollar büyük/küçük harfe duyarlı; aynı klasör (bağlantılar çözülerek, `~/.steam/steam` çoğu
+/// zaman `~/.local/share/Steam`'e bağlantıdır) bir kez.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn dedup_installs_unix(list: Vec<FmInstall>) -> Vec<FmInstall> {
+    let mut seen = std::collections::HashSet::new();
+    list.into_iter().filter(|i| seen.insert(std::fs::canonicalize(&i.dir).unwrap_or_else(|_| i.dir.clone()))).collect()
 }
 
 /// Bilinen bütün FM27 kurulumları, sırayla: çalışan FM, Steam kitaplıkları, Game Pass, kayıtlı klasör.
@@ -299,11 +534,18 @@ impl BridgeView {
     }
 }
 
+/// Köprünün desteklendiği sistemler: Windows ve Linux (FM Proton altında). macOS'ta modül kullanılır.
+pub const BRIDGE_SUPPORTED: bool = cfg!(any(windows, target_os = "linux"));
+
 /// Kurulumları bul ve seçileni incele (`saved` varsa o seçilir).
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn scan(saved: Option<&Path>) -> BridgeView {
+    set_saved_fm_dir(saved);
     let installs = find_fm_installs(saved);
-    let key = |p: &Path| p.to_string_lossy().trim_end_matches('\\').to_lowercase();
+    let key = |p: &Path| {
+        let s = p.to_string_lossy();
+        if cfg!(windows) { s.trim_end_matches('\\').to_lowercase() } else { s.trim_end_matches('/').to_string() }
+    };
     let selected = saved.and_then(|s| installs.iter().position(|i| key(&i.dir) == key(s))).unwrap_or(0);
     let (inspection, fm_running) = match installs.get(selected) {
         Some(i) => (inspect(&i.dir, embedded_sha()), fm_running_from(&i.dir)),
@@ -423,6 +665,69 @@ mod tests {
         assert_eq!(out.len(), 2, "aynı klasör (büyük/küçük harf, sondaki \\) tek kayıt");
         assert_eq!(out[0].dir, a);
         assert_eq!(out[0].source, FmSource::Running, "ilk bulunan kalır");
+    }
+
+    #[test]
+    fn wine_paths_map_to_unix() {
+        assert_eq!(unix_path_from_wine(r"Z:\home\u\Steam\fm.exe"), Some(std::path::PathBuf::from("/home/u/Steam/fm.exe")));
+        assert_eq!(unix_path_from_wine("/home/u/fm.exe"), Some(std::path::PathBuf::from("/home/u/fm.exe")));
+        assert_eq!(unix_path_from_wine(r"C:\windows\fm.exe"), None, "önek içi sürücü: çalışma klasörüne düşülür");
+        assert_eq!(wine_path_file_name(r"Z:\a\b\fm.exe"), Some("fm.exe"));
+        assert_eq!(wine_path_file_name("/a/b/FM.EXE"), Some("FM.EXE"));
+    }
+
+    #[test]
+    fn linux_steam_libraries_and_proton_prefix() {
+        let home = TempDir::new("linux-home");
+        let roots = linux_steam_roots(&home.0);
+        assert_eq!(roots.len(), 3);
+        assert!(roots[2].ends_with(".var/app/com.valvesoftware.Steam/.local/share/Steam"), "Flatpak");
+        // kök: ~/.local/share/Steam; ikinci kitaplık vdf'te (Linux yolu, `\\` yok)
+        let root = &roots[1];
+        let extra = home.0.join("games/SteamLibrary");
+        std::fs::create_dir_all(root.join("steamapps")).unwrap();
+        std::fs::write(
+            root.join("steamapps/libraryfolders.vdf"),
+            format!("\"libraryfolders\"\n{{\n\t\"0\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}\n", root.display(), extra.display()),
+        )
+        .unwrap();
+        let libs = steam_libraries(&roots);
+        assert_eq!(libs, vec![root.clone(), extra.clone()], "kök bir kez, olmayan kökler atlanır");
+
+        // FM ikinci kitaplıkta; önek henüz yok → None
+        let fm = extra.join("steamapps/common/Football Manager 27");
+        std::fs::create_dir_all(fm.join("fm_Data")).unwrap();
+        std::fs::write(fm.join("fm.exe"), b"exe").unwrap();
+        assert_eq!(steam_fm_dir(&extra), Some(fm.clone()));
+        assert_eq!(steam_fm_dir(root), None);
+        assert_eq!(library_of_fm_dir(&fm), Some(extra.clone()));
+        assert_eq!(library_of_fm_dir(&home.0.join("x/Football Manager 27")), None);
+        assert_eq!(find_proton_out_dir(std::slice::from_ref(&fm), &libs), None, "pfx yoksa yok");
+
+        // önek hem kökte hem FM'nin kitaplığında: FM'nin kitaplığı önce
+        for lib in [root, &extra] {
+            std::fs::create_dir_all(lib.join("steamapps/compatdata/4530370/pfx")).unwrap();
+        }
+        let want = extra.join("steamapps/compatdata/4530370/pfx/drive_c/users/steamuser/AppData/Roaming/FM27 Trainer");
+        assert_eq!(proton_out_dir(&extra), want);
+        assert_eq!(find_proton_out_dir(std::slice::from_ref(&fm), &libs), Some(want));
+        assert_eq!(find_proton_out_dir(&[], &libs), Some(proton_out_dir(root)), "FM bilinmiyorsa kitaplık sırası");
+    }
+
+    #[test]
+    fn unix_dedup_resolves_symlinks() {
+        let t = TempDir::new("dedup-unix");
+        let real = t.0.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, t.0.join("link")).unwrap();
+        #[cfg(not(unix))]
+        std::fs::create_dir_all(t.0.join("link")).unwrap();
+        let out = dedup_installs_unix(vec![
+            FmInstall { dir: t.0.join("link"), source: FmSource::Steam },
+            FmInstall { dir: real.clone(), source: FmSource::Steam },
+        ]);
+        assert_eq!(out.len(), if cfg!(unix) { 1 } else { 2 });
     }
 
     /// Elle: bu makinede bulunan FM kurulumlarını yazdırır.

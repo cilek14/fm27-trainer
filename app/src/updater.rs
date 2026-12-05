@@ -277,8 +277,58 @@ pub fn is_newer(remote: &str, current: &str) -> bool {
     !r.3 && c.3
 }
 
-pub fn pick_asset_for_platform(assets: &[ReleaseAsset], is_windows: bool, is_macos: bool) -> Option<ReleaseAsset> {
-    if is_windows {
+/// Güncelleme paketinin seçildiği sistem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    Windows,
+    MacOs,
+    /// Linux: `FM27-Training-Assistant-Linux-<arch>.tar.gz`, `arch` = `std::env::consts::ARCH` (ör. x86_64)
+    Linux { arch: &'static str },
+    Other,
+}
+
+impl Platform {
+    pub const CURRENT: Platform = if cfg!(windows) {
+        Platform::Windows
+    } else if cfg!(target_os = "macos") {
+        Platform::MacOs
+    } else if cfg!(target_os = "linux") {
+        Platform::Linux { arch: std::env::consts::ARCH }
+    } else {
+        Platform::Other
+    };
+}
+
+/// Linux paketi: adında "linux" geçen `.tar.gz`/`.tgz`. Mimari adda varsa (x86_64/amd64, aarch64/arm64)
+/// bu sistemle uyuşmalı; mimarisiz ad da kabul edilir ama uyuşan mimari önce gelir.
+fn pick_linux_asset(assets: &[ReleaseAsset], arch: &str) -> Option<ReleaseAsset> {
+    const ARCHES: [(&str, &[&str]); 2] = [("x86_64", &["x86_64", "amd64", "x64"]), ("aarch64", &["aarch64", "arm64"])];
+    let mut best: Option<(u8, &ReleaseAsset)> = None;
+    for a in assets {
+        let lower = a.name.to_ascii_lowercase();
+        if !lower.contains("linux") || !(lower.ends_with(".tar.gz") || lower.ends_with(".tgz")) {
+            continue;
+        }
+        let named: Vec<&str> = ARCHES.iter().filter(|(_, alias)| alias.iter().any(|x| lower.contains(x))).map(|(k, _)| *k).collect();
+        let score = if named.is_empty() {
+            1
+        } else if named.contains(&arch) {
+            2
+        } else {
+            continue;
+        };
+        if best.is_none_or(|(bs, _)| score > bs) {
+            best = Some((score, a));
+        }
+    }
+    best.map(|(_, a)| a.clone())
+}
+
+pub fn pick_asset_for_platform(assets: &[ReleaseAsset], platform: Platform) -> Option<ReleaseAsset> {
+    if let Platform::Linux { arch } = platform {
+        return pick_linux_asset(assets, arch);
+    }
+    if platform == Platform::Windows {
         let mut best_zip: Option<(u8, &ReleaseAsset)> = None;
         let mut best_exe: Option<(u8, &ReleaseAsset)> = None;
         for a in assets {
@@ -307,7 +357,7 @@ pub fn pick_asset_for_platform(assets: &[ReleaseAsset], is_windows: bool, is_mac
         return best_zip.map(|(_, a)| a.clone()).or_else(|| best_exe.map(|(_, a)| a.clone()));
     }
 
-    if is_macos {
+    if platform == Platform::MacOs {
         let mut best_dmg: Option<(u8, &ReleaseAsset)> = None;
         let mut best_zip: Option<(u8, &ReleaseAsset)> = None;
         for a in assets {
@@ -330,7 +380,7 @@ pub fn pick_asset_for_platform(assets: &[ReleaseAsset], is_windows: bool, is_mac
     None
 }
 
-pub fn parse_release_json(raw: &str, is_windows: bool, is_macos: bool) -> Result<ReleaseInfo, String> {
+pub fn parse_release_json(raw: &str, platform: Platform) -> Result<ReleaseInfo, String> {
     let v: Value = serde_json::from_str(raw).map_err(|e| {
         t!(
             format!("JSON-fout: {e}"),
@@ -395,7 +445,7 @@ pub fn parse_release_json(raw: &str, is_windows: bool, is_macos: bool) -> Result
         }
     }
 
-    let asset = pick_asset_for_platform(&assets, is_windows, is_macos);
+    let asset = pick_asset_for_platform(&assets, platform);
     Ok(ReleaseInfo {
         tag,
         version,
@@ -406,6 +456,7 @@ pub fn parse_release_json(raw: &str, is_windows: bool, is_macos: bool) -> Result
 }
 
 fn new_curl_cmd() -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut cmd = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
     #[cfg(windows)]
     {
@@ -452,7 +503,7 @@ fn fetch_latest_release() -> Result<Option<ReleaseInfo>, String> {
     }
 
     let body = String::from_utf8_lossy(&out.stdout);
-    let info = parse_release_json(&body, cfg!(windows), cfg!(target_os = "macos"))?;
+    let info = parse_release_json(&body, Platform::CURRENT)?;
     if is_newer(&info.version, CURRENT_VERSION) {
         Ok(Some(info))
     } else {
@@ -578,6 +629,15 @@ fn download_and_install(info: &ReleaseInfo) -> Result<InstallOutcome, String> {
         )
         .into());
     }
+    if (lower.ends_with(".tar.gz") || lower.ends_with(".tgz")) && hdr[..2] != [0x1f, 0x8b] {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(t!(
+            "Ongeldig tar.gz-archief gedownload.",
+            "Downloaded tar.gz archive is invalid.",
+            "İndirilen tar.gz arşivi geçersiz."
+        )
+        .into());
+    }
     if lower.ends_with(".exe") && &hdr[..2] != b"MZ" {
         let _ = std::fs::remove_file(&tmp_path);
         return Err(t!(
@@ -607,7 +667,12 @@ fn download_and_install(info: &ReleaseInfo) -> Result<InstallOutcome, String> {
         install_macos(&dl_path, &updates_dir)
     }
 
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        install_linux(&dl_path, &updates_dir)
+    }
+
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = (dl_path, updates_dir);
         Err(t!(
@@ -1040,6 +1105,142 @@ fn install_macos(dl_path: &Path, updates_dir: &Path) -> Result<InstallOutcome, S
     })
 }
 
+/// tar.gz paketindeki uygulama: adı `fm27-trainer` olan ELF dosyası, yoksa ilk ELF dosyası.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn find_extracted_elf(dir: &Path) -> Option<PathBuf> {
+    use std::io::Read;
+    let is_elf = |p: &Path| {
+        let mut h = [0u8; 4];
+        std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut h)).is_ok() && h == *b"\x7fELF"
+    };
+    let mut best: Option<(u8, PathBuf)> = None;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&cur) else { continue };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            // bağlantılar izlenmez: arşivdeki bir symlink döngü ya da arşiv dışı bir dosya olabilir
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            if !ft.is_file() || !is_elf(&p) {
+                continue;
+            }
+            let score = if p.file_name().is_some_and(|n| n == "fm27-trainer") { 2 } else { 1 };
+            if best.as_ref().is_none_or(|(bs, _)| score > *bs) {
+                best = Some((score, p));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Çalışan ikiliyi yenisiyle değiştirir: aynı klasöre `.new` olarak kopyalar, çalıştırılabilir yapar ve
+/// üzerine taşır (Linux'ta çalışan dosyanın yerine atomik `rename` serbesttir; eski süreç eski inode'u tutar).
+#[cfg(unix)]
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub(crate) fn replace_running_binary_unix(current_exe: &Path, new_exe: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut staged = current_exe.as_os_str().to_os_string();
+    staged.push(".new");
+    let staged = PathBuf::from(staged);
+    let _ = std::fs::remove_file(&staged);
+    std::fs::copy(new_exe, &staged).map_err(|e| format!("copy failed: {e}"))?;
+    let undo = |e: String| {
+        let _ = std::fs::remove_file(&staged);
+        e
+    };
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).map_err(|e| undo(format!("chmod failed: {e}")))?;
+    std::fs::rename(&staged, current_exe).map_err(|e| undo(format!("rename failed: {e}")))
+}
+
+#[cfg(target_os = "linux")]
+fn install_linux(dl_path: &Path, updates_dir: &Path) -> Result<InstallOutcome, String> {
+    use std::os::unix::process::CommandExt;
+    let manual = |why: &str| {
+        append_update_log(updates_dir, why);
+        let _ = Command::new("xdg-open").arg(updates_dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        Ok(InstallOutcome::Manual {
+            message: t!(
+                format!("Update gedownload: {}", dl_path.display()),
+                format!("Update downloaded: {}", dl_path.display()),
+                format!("Güncelleme indirildi: {}", dl_path.display())
+            ),
+        })
+    };
+    let Ok(current_exe) = std::env::current_exe() else { return manual("current_exe unavailable") };
+    // /proc/self/exe: ikili bu oturumda zaten değiştirildiyse yolun sonunda " (deleted)" olur
+    let current_exe = match current_exe.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        Some(s) => PathBuf::from(s),
+        None => current_exe,
+    };
+    // AppImage vb. salt okunur bağlamalar: yerinde değiştirilemez
+    if std::env::var_os("APPIMAGE").is_some() {
+        return manual("Running as AppImage; not replacing in place.");
+    }
+    let parent = current_exe.parent().unwrap_or_else(|| Path::new("."));
+    let probe = parent.join(".fm27_update_probe");
+    if std::fs::write(&probe, b"").is_err() {
+        return manual(&format!("Folder not writable: {}", parent.display()));
+    }
+    let _ = std::fs::remove_file(&probe);
+
+    let staging = updates_dir.join("staging");
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging).map_err(|e| {
+        t!(
+            format!("Tijdelijke map niet aangemaakt: {e}"),
+            format!("Could not create temp folder: {e}"),
+            format!("Geçici klasör oluşturulamadı: {e}")
+        )
+    })?;
+    let out = Command::new("tar").arg("-xzf").arg(dl_path).arg("-C").arg(&staging).stdin(Stdio::null()).output();
+    if !out.as_ref().is_ok_and(|o| o.status.success()) {
+        let err = out.map(|o| String::from_utf8_lossy(&o.stderr).trim().to_string()).unwrap_or_else(|e| e.to_string());
+        append_update_log(updates_dir, &format!("tar extract failed: {err}"));
+        return Err(t!("Archief kon niet worden uitgepakt.", "Could not extract the archive.", "Arşiv açılamadı.").into());
+    }
+    let Some(src) = find_extracted_elf(&staging) else {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(t!(
+            "Geen programma gevonden in het update-archief.",
+            "No executable found inside the update archive.",
+            "Güncelleme arşivinde çalıştırılabilir dosya bulunamadı."
+        )
+        .into());
+    };
+    append_update_log(updates_dir, &format!("Applying Linux update from {} -> {}", src.display(), current_exe.display()));
+    replace_running_binary_unix(&current_exe, &src).map_err(|e| {
+        append_update_log(updates_dir, &format!("In-place replacement failed: {e}"));
+        t!(
+            format!("Kon update niet installeren: {e}"),
+            format!("Could not install the update: {e}"),
+            format!("Güncelleme yüklenemedi: {e}")
+        )
+    })?;
+    let _ = std::fs::remove_dir_all(&staging);
+    let _ = std::fs::remove_file(dl_path);
+    match Command::new(&current_exe).current_dir(parent).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn() {
+        Ok(child) => {
+            append_update_log(updates_dir, &format!("New executable launched (pid={}); closing old instance.", child.id()));
+            Ok(InstallOutcome::Restarting)
+        }
+        Err(e) => {
+            append_update_log(updates_dir, &format!("Relaunch failed: {e}"));
+            Ok(InstallOutcome::Manual {
+                message: t!(
+                    "Update geïnstalleerd; start de app opnieuw.",
+                    "Update installed; please restart the app.",
+                    "Güncelleme yüklendi; uygulamayı yeniden başlatın."
+                )
+                .into(),
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1088,11 +1289,11 @@ mod tests {
             ]
         }"#;
 
-        let win = parse_release_json(json, true, false).unwrap();
+        let win = parse_release_json(json, Platform::Windows).unwrap();
         assert_eq!(win.version, "1.3.0");
         assert_eq!(win.asset.as_ref().map(|a| a.name.as_str()), Some("FM27-Training-Assistant-v1.3.0.zip"));
 
-        let mac = parse_release_json(json, false, true).unwrap();
+        let mac = parse_release_json(json, Platform::MacOs).unwrap();
         assert_eq!(mac.asset.as_ref().map(|a| a.name.as_str()), Some("FM27-Training-Assistant-macOS.dmg"));
 
         let legacy = vec![ReleaseAsset {
@@ -1101,9 +1302,64 @@ mod tests {
             size: 2993956,
         }];
         assert_eq!(
-            pick_asset_for_platform(&legacy, true, false).map(|a| a.name),
+            pick_asset_for_platform(&legacy, Platform::Windows).map(|a| a.name),
             Some("Fm.27.Training.Assistant.zip".into())
         );
+    }
+
+    #[test]
+    fn picks_linux_asset_by_arch_and_ignores_other_platforms() {
+        let a = |name: &str| ReleaseAsset { name: name.into(), url: format!("https://example.com/{name}"), size: 1 };
+        let assets = vec![
+            a("FM27-Training-Assistant-macOS.dmg"),
+            a("FM27-Training-Assistant-Windows.zip"),
+            a("FM27-Training-Assistant-Setup.exe"),
+            a("FM27-Training-Assistant-Linux-aarch64.tar.gz"),
+            a("FM27-Training-Assistant-Linux-x86_64.tar.gz"),
+            a("SHA256SUMS.txt"),
+        ];
+        let pick = |p| pick_asset_for_platform(&assets, p).map(|a| a.name);
+        assert_eq!(pick(Platform::Linux { arch: "x86_64" }).as_deref(), Some("FM27-Training-Assistant-Linux-x86_64.tar.gz"));
+        assert_eq!(pick(Platform::Linux { arch: "aarch64" }).as_deref(), Some("FM27-Training-Assistant-Linux-aarch64.tar.gz"));
+        assert_eq!(pick(Platform::Linux { arch: "riscv64" }), None, "yabancı mimari seçilmez");
+        // Linux paketi Windows/macOS tarafını etkilemez
+        assert_eq!(pick(Platform::Windows).as_deref(), Some("FM27-Training-Assistant-Windows.zip"));
+        assert_eq!(pick(Platform::MacOs).as_deref(), Some("FM27-Training-Assistant-macOS.dmg"));
+        assert_eq!(pick(Platform::Other), None);
+        // mimarisiz ad kabul, mimarili uyuşan önce; Linux sürümü yoksa hiçbir şey (sayfa açılır)
+        let plain = vec![a("fm27-trainer-linux.tar.gz"), a("fm27-trainer-linux-amd64.tgz")];
+        assert_eq!(pick_asset_for_platform(&plain, Platform::Linux { arch: "x86_64" }).map(|a| a.name).as_deref(), Some("fm27-trainer-linux-amd64.tgz"));
+        assert_eq!(pick_asset_for_platform(&plain[..1], Platform::Linux { arch: "x86_64" }).map(|a| a.name).as_deref(), Some("fm27-trainer-linux.tar.gz"));
+        assert_eq!(pick_asset_for_platform(&assets[..3], Platform::Linux { arch: "x86_64" }), None);
+    }
+
+    #[test]
+    fn finds_elf_in_extracted_tree() {
+        let dir = temp_test_dir("elf");
+        let sub = dir.join("FM27 Training Assistant");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("README.txt"), b"hello").unwrap();
+        std::fs::write(sub.join("helper"), b"\x7fELFhelper").unwrap();
+        assert_eq!(find_extracted_elf(&dir), Some(sub.join("helper")), "tek ELF");
+        std::fs::write(sub.join("fm27-trainer"), b"\x7fELFmain").unwrap();
+        assert_eq!(find_extracted_elf(&dir), Some(sub.join("fm27-trainer")), "adı uyuşan önce");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replaces_binary_in_place_with_exec_bit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_test_dir("unix_swap");
+        let cur = dir.join("fm27-trainer");
+        let new = dir.join("new-bin");
+        std::fs::write(&cur, b"old").unwrap();
+        std::fs::write(&new, b"new").unwrap();
+        replace_running_binary_unix(&cur, &new).unwrap();
+        assert_eq!(std::fs::read(&cur).unwrap(), b"new");
+        assert_eq!(std::fs::metadata(&cur).unwrap().permissions().mode() & 0o777, 0o755);
+        assert!(!dir.join("fm27-trainer.new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

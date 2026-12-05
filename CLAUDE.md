@@ -43,8 +43,13 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
 
 ## Derleme ve test
 
-- `cargo test -p fm27-agent` ve `cargo test -p fm27-trainer`. Agent testleri yalnızca macOS/Windows'ta çalışır
-  (Linux'ta 0 test). Linux'ta uygulamayı derlemek için pipewire geliştirme paketleri gerekir (xcap).
+- `cargo test -p fm27-agent` ve `cargo test -p fm27-trainer`. Agent testleri (simüle bellek) Linux'ta da çalışır.
+  Linux'ta uygulamayı derlemek için pipewire geliştirme paketleri gerekir (xcap).
+- **Linux (Proton):** FM27'nin Windows build'i Wine altında; agent `fm.exe`'yi dışarıdan okur (`mem.rs` Linux `sys`:
+  /proc taraması, `/proc/<pid>/maps`, `process_vm_readv`/`writev`, yedek `/proc/<pid>/mem`). Düzen Windows'unki
+  (`Abi::Msvc`, `PE-…` build id'leri, aynı `BUILDS` profilleri). Yazma Wine altında canlı test edilmedi: profil
+  `writes_tested` olsa da `known_build` false, `allow_untested` olmadan yazmaz (`mem::untested_host`, ping `host`).
+  EPERM'de hata `ptrace_scope`/`setcap cap_sys_ptrace=eip` önerir. Gerçek FM'de hiç denenmedi.
 - `cargo clippy -p fm27-trainer`: yeni uyarı ekleme.
 - Windows release exe'sinin konsolu yoktur; CLI için debug build ya da `agent-serve` kullan.
 - Ekran görüntüsü: `FM27_LANG=tr FM27_WINDOW=1320x880 FM27_PAGE=<home|overview|calendar|players|tactics|settings>

@@ -40,6 +40,12 @@ objc2-vision = { version = "0.3.2", default-features = false, features = [
     "VNTypes",
 ] }
 
+# Linux: FM27 is de Windows-build onder Steam Proton; de app leest fm.exe van buitenaf (zoals op Windows)
+[target.'cfg(target_os = "linux")'.dependencies]
+fm27-agent = { path = "../agent" }
+# winit heeft op Linux een vensterbackend nodig (anders compile_error)
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+
 [target.'cfg(windows)'.dependencies]
 # de spellogica van de module; op Windows leest de app fm.exe van buitenaf
 fm27-agent = { path = "../agent" }
