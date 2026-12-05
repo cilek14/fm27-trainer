@@ -299,7 +299,7 @@ fn status_cleared_by_success(progress: bool, status_from_read: bool, read_succes
 }
 
 fn bepinex_dump_file() -> PathBuf {
-    crate::data_dir().join("bepinex-tactical-dump.json")
+    crate::bridge_install::bridge_out_dir().join("bepinex-tactical-dump.json")
 }
 
 fn team_short_label(t: &Value) -> String {
@@ -790,7 +790,7 @@ impl App {
             self.apply_bridge_auto();
         }
         // ilk açılışta köprü hâlâ kurulu değil ya da eskiyse kurulum ekranını göster
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if first
             && std::env::var_os("FM27_SNAPSHOT").is_none()
             && self.bridge.as_ref().is_some_and(|v| {
@@ -803,11 +803,11 @@ impl App {
     }
 
     fn refresh_bridge(&mut self) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             self.bridge = Some(crate::bridge_install::scan(self.settings.fm_dir.as_deref()));
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             self.bridge = Some(crate::bridge_install::BridgeView {
                 installs: Vec::new(),
@@ -819,7 +819,7 @@ impl App {
         }
     }
 
-    /// Kurulu değil ya da eskiyse ve izin verildiyse sormadan kurar (Windows).
+    /// Kurulu değil ya da eskiyse ve izin verildiyse sormadan kurar (Windows, Linux).
     fn apply_bridge_auto(&mut self) {
         if std::env::var_os("FM27_SNAPSHOT").is_some() {
             return;
@@ -929,6 +929,9 @@ impl App {
                     format!("plugins içinde başka yerdeki {} eski kopya devre dışı bırakılacak (.disabled).", v.inspection.strays.len())
                 )));
             }
+            if cfg!(target_os = "linux") {
+                proton_launch_hint(ui);
+            }
             if let Some(e) = &v.last_error {
                 ui.add(egui::Label::new(RichText::new(e).size(12.5).color(theme::DANGER)).wrap());
             }
@@ -951,7 +954,25 @@ impl App {
             }),
         }
         #[cfg(windows)]
-        if pick && let Some(dir) = rfd::FileDialog::new().pick_folder() {
+        let picked = if pick { rfd::FileDialog::new().pick_folder() } else { None };
+        #[cfg(target_os = "linux")]
+        let picked = if pick {
+            crate::bridge_install::pick_folder_linux().unwrap_or_else(|| {
+                self.set_status(
+                    t!(
+                        "Geen mapkiezer gevonden (zenity of kdialog). Installeer zenity, of kies de map uit de lijst.",
+                        "No folder picker found (zenity or kdialog). Install zenity, or pick the folder from the list.",
+                        "Klasör seçici bulunamadı (zenity ya da kdialog). zenity kurun ya da listeden seçin."
+                    ),
+                    true,
+                );
+                None
+            })
+        } else {
+            None
+        };
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(dir) = picked {
             if crate::bridge_install::is_fm_dir(&dir) {
                 self.settings.fm_dir = Some(dir);
                 self.save_settings();
@@ -967,7 +988,7 @@ impl App {
                 );
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         let _ = pick;
         if let Some(i) = select {
             self.settings.fm_dir = v.installs.get(i).map(|x| x.dir.clone());
@@ -984,7 +1005,7 @@ impl App {
 
     /// Seçili FM klasörüne gömülü bridge'i kurar ve durumu tazeler.
     fn install_bridge_now(&mut self) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             let Some(dir) = self.bridge.as_ref().and_then(|v| v.selected_dir().map(std::path::Path::to_path_buf)) else { return };
             let r = crate::bridge_install::install(&dir, crate::bridge_install::EMBEDDED_DLL, &crate::bridge_install::fm_running_from);
@@ -1049,7 +1070,7 @@ impl App {
     /// Windows: köprü taramasının sonucu (eski bir dump dosyası sayılmaz). Diğer platformlar: köprünün
     /// yazdığı dosya, birkaç saniyede bir bakılır.
     fn plugin_present(&mut self) -> bool {
-        if cfg!(windows) {
+        if crate::bridge_install::BRIDGE_SUPPORTED {
             use crate::bridge_install::BridgeState;
             return self
                 .bridge
@@ -1496,7 +1517,7 @@ impl App {
         let live_supported = agent::LIVE_SUPPORTED;
         let mac = cfg!(target_os = "macos");
         let busy = self.live.busy() || self.analysis_rx.is_some();
-        let steps = crate::home::setup_steps(cfg!(windows), self.plugin_present());
+        let steps = crate::home::setup_steps(crate::bridge_install::BRIDGE_SUPPORTED, self.plugin_present());
         let (mut trigger_start, mut trigger_reconnect, mut trigger_refresh, mut close) = (false, false, false, false);
 
         let flash = self.setup_focus.map(|t| t.elapsed().as_secs_f32()).filter(|s| *s < 1.6);
@@ -1516,11 +1537,19 @@ impl App {
                             "Steam açıkken FM27'yi modül ile başlat."
                         )
                     } else {
-                        t!(
-                            "Start FM27 (Steam of Game Pass).",
-                            "Start FM27 (Steam or Game Pass).",
-                            "FM27'yi başlat (Steam veya Game Pass)."
-                        )
+                        if cfg!(target_os = "linux") {
+                            t!(
+                                "Start FM27 via Steam (Proton).",
+                                "Start FM27 via Steam (Proton).",
+                                "FM27'yi Steam (Proton) üzerinden başlat."
+                            )
+                        } else {
+                            t!(
+                                "Start FM27 (Steam of Game Pass).",
+                                "Start FM27 (Steam or Game Pass).",
+                                "FM27'yi başlat (Steam veya Game Pass)."
+                            )
+                        }
                     }))
                     .wrap(),
                 );
@@ -3781,7 +3810,7 @@ impl App {
                 },
             );
 
-            if cfg!(windows) {
+            if crate::bridge_install::BRIDGE_SUPPORTED {
                 theme::setting_row_tip(
                     ui,
                     t!("Spelplugin automatisch bijwerken", "Update the game plugin automatically", "Oyun eklentisini otomatik güncelle"),
@@ -4377,12 +4406,39 @@ impl eframe::App for App {
 
 // ------------------------------------------------------------------------ helpers
 
+/// Linux: Proton altında BepInEx yalnızca bu Steam başlatma seçeneğiyle yüklenir (winhttp.dll vekili).
+fn proton_launch_hint(ui: &mut Ui) {
+    ui.add_space(4.0);
+    ui.add(
+        egui::Label::new(theme::dim(t!(
+            "Proton: BepInEx laadt alleen met deze Steam-startoptie (FM27 → Eigenschappen → Algemeen → Startopties):",
+            "Proton: BepInEx only loads with this Steam launch option (FM27 → Properties → General → Launch Options):",
+            "Proton: BepInEx yalnızca bu Steam başlatma seçeneğiyle yüklenir (FM27 → Özellikler → Genel → Başlatma Seçenekleri):"
+        )))
+        .wrap(),
+    );
+    ui.horizontal_wrapped(|ui| {
+        ui.add(egui::Label::new(RichText::new(crate::bridge_install::PROTON_LAUNCH_OPTION).monospace().size(12.0)).selectable(true));
+        if theme::small_button(ui, t!("Kopiëren", "Copy", "Kopyala"), true).clicked() {
+            ui.ctx().copy_text(crate::bridge_install::PROTON_LAUNCH_OPTION.to_string());
+        }
+    });
+}
+
 /// Destek sayfası (Yan menü ve Ayarlar).
 const DONATE_URL: &str = "https://buymeacoffee.com/cilek14";
 
 fn open_path(p: &std::path::Path) {
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(p).spawn();
+    // Linux: masaüstünün varsayılan uygulaması (URL'ler dahil)
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open")
+        .arg(p)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

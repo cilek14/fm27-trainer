@@ -4,7 +4,9 @@
 //! - macOS: de app start FM27 met deze bibliotheek (DYLD_INSERT_LIBRARIES; FM27 staat dat toe
 //!   via zijn entitlements, zie FMSuperScout docs/macos.md). Ze luistert op een lokale socket.
 //! - Windows: de app gebruikt dezelfde code rechtstreeks (`request`) en leest fm.exe van buitenaf.
-#![cfg(any(target_os = "macos", windows))]
+//! - Linux: FM27 is de Windows-build onder Steam Proton (Wine); de app leest fm.exe van buitenaf
+//!   zoals op Windows (zelfde PE, MSVC-indeling en profielen), via /proc en process_vm_readv.
+#![cfg(any(target_os = "macos", windows, target_os = "linux"))]
 
 pub mod game;
 mod mem;
@@ -98,10 +100,10 @@ mod server {
     }
 }
 
-// ---- Windows: de app roept dit rechtstreeks aan ------------------------------------------
+// ---- Windows en Linux (Proton): de app roept dit rechtstreeks aan -------------------------
 
 /// pid van fm.exe als FM27 draait.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn fm_pid() -> Option<u32> {
     mem::find_fm()
 }
@@ -109,17 +111,17 @@ pub fn fm_pid() -> Option<u32> {
 /// Voert één opdracht uit tegen fm.exe (verbindt eerst, of opnieuw na een herstart van FM).
 /// Opdrachten lopen na elkaar, zoals op de Mac via de socket.
 /// Opdrachten lopen na elkaar onder dit slot (een lange opdracht houdt het seconden vast).
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) static REQUEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Çalışan fm.exe'nin tam yolu. `request`'in kilidini almaz: arayüz thread'i (kurulum kartı) uzun bir
 /// opdracht sürerken de beklemeden sorabilir.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn fm_exe() -> Option<String> {
     mem::fm_exe()
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn request(req: &Value) -> Result<Value, String> {
     let _g = REQUEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (_, fresh) = mem::attach()?;
@@ -170,6 +172,10 @@ pub fn dispatch(req: &Value) -> Result<Value, String> {
                 "statics": game::statics_source(),
                 "platform": if mem::abi() == mem::Abi::Msvc { "windows" } else { "macos" },
                 "untested_writes": game::allow_untested(),
+                // Linux (Proton): zelfde Windows-build en profiel, maar schrijven is daar nog niet live
+                // getest; `known_build` is dan false tot de gebruiker `allow_untested` aanzet
+                "host": mem::host(),
+                "host_writes_tested": !mem::untested_host(),
             }))
         }
         "allow_untested" => {
@@ -179,9 +185,9 @@ pub fn dispatch(req: &Value) -> Result<Value, String> {
         }
         // kurulum sihirbazı: çalışan FM ve exe yolu (salt okuma; save yüklü olmasa da)
         "fm_process" => {
-            #[cfg(any(windows, test))]
+            #[cfg(any(windows, target_os = "linux", test))]
             let (running, exe) = (mem::find_fm().is_some(), mem::fm_exe());
-            #[cfg(not(any(windows, test)))]
+            #[cfg(not(any(windows, target_os = "linux", test)))]
             let (running, exe): (bool, Option<String>) = (false, None);
             Ok(json!({"running": running, "exe": exe}))
         }

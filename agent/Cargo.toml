@@ -25,3 +25,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
 ] }
+
+# Linux: FM27 (Windows-build) onder Steam Proton, van buitenaf gelezen (process_vm_readv)
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

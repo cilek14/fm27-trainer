@@ -20,6 +20,7 @@ fn reset(abi: Abi) -> std::sync::MutexGuard<'static, ()> {
         s.blocks.clear();
         s.images.clear();
         s.fm_exe = None;
+        s.untested_host = false;
     });
     game::reset();
     game::set_allow_untested(false);
@@ -515,7 +516,7 @@ fn fm_process_reports_running_fm_and_its_exe() {
 
 /// Kurulum kartı FM'yi arayüz thread'inden sorar: uzun bir opdracht (takvim taraması) `request`'in kilidini
 /// tutarken bile `fm_exe` beklememeli, yoksa arayüz donar.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn fm_exe_does_not_wait_for_request_lock() {
     let _g = reset(Abi::Msvc);
@@ -1027,4 +1028,128 @@ fn november_builds_are_known() {
         call(json!({"cmd": "allow_untested", "on": true})).unwrap();
         run_market(&m);
     }
+}
+
+// ---- Linux (Proton): /proc ayrıştırma ve yazma kilidi ------------------------------------------
+
+/// Proton altında fm.exe'nin /proc/<pid>/maps'i (kısaltılmış, gerçek biçim): boşluklu yollar,
+/// başlık sayfası dosyadan, bölümler anonim (Wine hizasız bölümleri okur), [heap], [vsyscall].
+const PROTON_MAPS: &str = "\
+140000000-140001000 r--p 00000000 103:02 5242881                    /home/u/.local/share/Steam/steamapps/common/Football Manager 27/fm.exe
+140001000-140200000 r-xp 00001000 103:02 5242881                    /home/u/.local/share/Steam/steamapps/common/Football Manager 27/fm.exe
+6ffff0000000-6ffff0001000 r--p 00000000 103:02 5242990          /home/u/.local/share/Steam/steamapps/common/Football Manager 27/fm_Data/Plugins/x86_64/game_plugin.dll
+6ffff0001000-6ffff8000000 rwxp 00000000 00:00 0
+7f0000000000-7f0001000000 rw-p 00000000 00:00 0
+7f1000000000-7f1000021000 rw-p 00000000 00:00 0                          [heap]
+7f2000000000-7f2000100000 ---p 00000000 00:00 0
+7f3000000000-7f3000010000 rw-s 00000000 00:05 1234                       /memfd:wine-mapping (deleted)
+7f4000000000-7f4000001000 r--p 00000000 103:02 777                       /usr/lib/x86_64-linux-gnu/libc.so.6
+7f4000001000-7f4000100000 r-xp 00001000 103:02 777                       /usr/lib/x86_64-linux-gnu/libc.so.6
+7ffd00000000-7ffd00021000 rw-p 00000000 00:00 0                          [stack]
+7ffd00100000-7ffd00102000 r-xp 00000000 00:00 0                          [vdso]
+ffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0                  [vsyscall]
+";
+
+#[test]
+fn proc_maps_parsing() {
+    use crate::mem::procfs::{self, MapLine};
+    let maps = procfs::parse_maps(PROTON_MAPS);
+    assert_eq!(maps.len(), 13);
+    assert_eq!(
+        maps[2],
+        MapLine {
+            start: 0x6ffff0000000,
+            end: 0x6ffff0001000,
+            prot: 1,
+            shared: false,
+            offset: 0,
+            path: "/home/u/.local/share/Steam/steamapps/common/Football Manager 27/fm_Data/Plugins/x86_64/game_plugin.dll".into()
+        },
+        "boşluklu yol tam kalmalı"
+    );
+    assert_eq!(maps[3].prot, 7);
+    assert_eq!(maps[3].path, "");
+    assert!(procfs::is_private(&maps[3]) && procfs::is_private(&maps[4]) && procfs::is_private(&maps[5]), "anonim + [heap] = özel bellek");
+    assert!(!procfs::is_private(&maps[7]), "paylaşılan memfd özel değil");
+    assert!(!procfs::is_private(&maps[8]), "dosya eşlemesi özel değil");
+    assert!(procfs::is_private(&maps[10]), "[stack] (Windows'ta da MEM_PRIVATE)");
+    assert!(procfs::is_kernel(&maps[11]) && procfs::is_kernel(&maps[12]));
+    assert_eq!(maps[6].prot, 0, "rezerve alan okunamaz");
+    assert!(procfs::maps_game_plugin(&maps));
+    assert!(!procfs::maps_game_plugin(&maps[..2]));
+
+    // görüntüler: offset 0 satırı başlangıç; aynı dosyanın devam satırları sonu uzatır
+    let imgs = procfs::file_images(&maps);
+    let names: Vec<&str> = imgs.iter().map(|(p, _, _)| procfs::file_name(p)).collect();
+    assert_eq!(names, ["fm.exe", "game_plugin.dll", "memfd:wine-mapping", "libc.so.6"]);
+    assert_eq!((imgs[0].1, imgs[0].2), (0x140000000, 0x140200000));
+    assert_eq!((imgs[1].1, imgs[1].2), (0x6ffff0000000, 0x6ffff0001000), "anonim bölümler SizeOfImage ile eklenir");
+    assert_eq!(procfs::parse_maps("bozuk satır\n\n").len(), 0);
+}
+
+#[test]
+fn proc_fm_process_detection() {
+    use crate::mem::procfs;
+    // modern Wine: comm = fm.exe, argv[0] = Windows yolu
+    assert!(procfs::is_fm_process("fm.exe\n", b"C:\\Program Files\\fm.exe\0"));
+    assert!(procfs::is_fm_process("FM.EXE", b""));
+    // comm başka (kısaltılmış), argv[0] Z: yolu
+    assert!(procfs::is_fm_process("wine64-preloade", b"Z:\\home\\u\\Football Manager 27\\fm.exe\0-foo\0"));
+    // eski Wine: argv[0] = wine64-preloader, argv[1] = fm.exe
+    assert!(procfs::is_fm_process("wine64-preloade", b"/usr/bin/wine64-preloader\0Z:\\x\\fm.exe\0"));
+    // Steam/Proton başlatıcıları sayılmaz
+    assert!(!procfs::is_fm_process("python3", b"python3\0/x/proton\0waitforexitandrun\0/x/fm.exe\0"));
+    assert!(!procfs::is_fm_process("reaper", b"/x/reaper\0SteamLaunch\0AppId=4530370\0--\0/x/fm.exe\0"));
+    assert!(!procfs::is_fm_process("steam", b"/usr/bin/steam\0"));
+    assert!(!procfs::is_fm_process("myfm.exe", b"/x/myfm.exe\0"));
+
+    // game_plugin'i yükleyen tercih edilir
+    assert_eq!(procfs::choose_fm(&[(100, false), (200, true)]), Some(200));
+    assert_eq!(procfs::choose_fm(&[(100, false), (200, false)]), Some(100));
+    assert_eq!(procfs::choose_fm(&[]), None);
+
+    // exe yolu: eşlenen dosya, yoksa Z: yolu Linux yoluna
+    let maps = procfs::parse_maps(PROTON_MAPS);
+    assert_eq!(procfs::fm_exe_path(&maps, b"").as_deref(), Some("/home/u/.local/share/Steam/steamapps/common/Football Manager 27/fm.exe"));
+    assert_eq!(procfs::fm_exe_path(&[], b"Z:\\home\\u\\FM27\\fm.exe\0").as_deref(), Some("/home/u/FM27/fm.exe"));
+    assert_eq!(procfs::fm_exe_path(&[], b"C:\\Games\\fm.exe\0").as_deref(), Some("C:\\Games\\fm.exe"));
+    assert_eq!(procfs::fm_exe_path(&[], b"/x/reaper\0"), None);
+
+    // /proc/<pid>/stat: ad parantez ve boşluk içerebilir; alan 22 = starttime
+    let stat = "4242 (fm (x) .exe) S 1 4242 4242 0 -1 4194560 100 0 0 0 5 6 0 0 20 0 30 0 987654 123456 789";
+    assert_eq!(procfs::stat_starttime(stat), Some(987654));
+    assert_eq!(procfs::stat_starttime("bozuk"), None);
+}
+
+/// Linux/Proton: aynı Windows build'i ve profili (etiket aynı), ama yazma Wine altında canlı test
+/// edilmedi: `known_build` false, `set_week` `allow_untested` olmadan yazmaz.
+#[test]
+fn linux_proton_host_keeps_writes_locked() {
+    let _g = reset(Abi::Msvc);
+    let base = 0x7FF6_0000_0000u64;
+    with(|s| {
+        s.untested_host = true;
+        s.blocks.push(Block { start: base, data: fake_pe_header(base), private: false });
+    });
+    let (segments, id) = mem::pe_layout(base).unwrap();
+    with(|s| s.images.push(Image { path: "/home/u/Football Manager 27/fm_Data/Plugins/x86_64/game_plugin.dll".into(), id: Some(id), start: base, end: base + 0x1821_C000, segments }));
+    let w = build_world(&game::WIN, base, 0x5705818, Some(0x56AF378), 0x28);
+    let ping = call(json!({"cmd": "ping"})).unwrap();
+    assert_eq!(ping["build"], "PE-6AE565AF-1821C000");
+    assert_eq!(ping["build_label"], "Steam 26340721 Windows", "Windows profili eşleşir");
+    assert_eq!(ping["statics"], "profile");
+    assert_eq!(ping["platform"], "windows", "bellek düzeni Windows'unki");
+    assert_eq!(ping["host"], "linux-proton");
+    assert_eq!(ping["host_writes_tested"], false);
+    assert_eq!(ping["known_build"], false, "Linux'ta yazma kilidi açık kalmaz");
+    // okuma çalışır, yazma izinsiz reddedilir
+    assert_eq!(call(json!({"cmd": "game_date"})).unwrap(), json!({"year": 2027, "doy": 75}));
+    let req = json!({"cmd": "set_week", "start": {"year": 2027, "doy": 74}, "days": vec![[4u16, 5, 1]; 7]});
+    let err = call(req.clone()).unwrap_err();
+    assert!(err.contains("Linux/Proton") && err.contains("alleen lezen"), "{err}");
+    let week0 = w.weeks[0];
+    assert_eq!(mem::u16_at(week0 + 0x10 + 2 * 8 + 2), Some(300), "hiçbir şey yazılmadı");
+    call(json!({"cmd": "allow_untested", "on": true})).unwrap();
+    assert_eq!(call(req).unwrap()["days"], 4);
+    call(json!({"cmd": "undo"})).unwrap();
 }

@@ -33,11 +33,24 @@ fn home() -> PathBuf {
 }
 
 /// Instellingen en de socket van de module.
+/// Linux: `$XDG_DATA_HOME/FM27 Trainer` (yoksa `~/.local/share/FM27 Trainer`). Klasörde ayarlardan çok durum
+/// verisi var (geçmiş, takvimler, ekran görüntüleri, güncelleme indirmeleri, günlükler); Windows'ta `%APPDATA%`,
+/// macOS'ta `Application Support` karşılığı XDG veri klasörüdür.
 fn data_dir() -> PathBuf {
     if cfg!(windows) {
         PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".into())).join("FM27 Trainer")
-    } else {
+    } else if cfg!(target_os = "macos") {
         home().join("Library/Application Support/FM27 Trainer")
+    } else {
+        xdg_data_home(std::env::var_os("XDG_DATA_HOME"), &home()).join("FM27 Trainer")
+    }
+}
+
+/// XDG Base Directory: `XDG_DATA_HOME` yalnızca mutlak bir yolsa geçerli, yoksa `~/.local/share`.
+fn xdg_data_home(var: Option<std::ffi::OsString>, home: &Path) -> PathBuf {
+    match var.map(PathBuf::from) {
+        Some(p) if p.is_absolute() => p,
+        _ => home.join(".local/share"),
     }
 }
 
@@ -195,4 +208,18 @@ fn main() -> Result<()> {
         return Ok(());
     }
     gui::run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xdg_data_home_falls_back_for_missing_or_relative() {
+        let home = Path::new("/home/u");
+        assert_eq!(xdg_data_home(None, home), PathBuf::from("/home/u/.local/share"));
+        assert_eq!(xdg_data_home(Some("".into()), home), PathBuf::from("/home/u/.local/share"));
+        assert_eq!(xdg_data_home(Some("rel/dir".into()), home), PathBuf::from("/home/u/.local/share"));
+        assert_eq!(xdg_data_home(Some("/data".into()), home), PathBuf::from("/data"));
+    }
 }
