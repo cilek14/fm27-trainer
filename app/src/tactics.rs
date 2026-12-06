@@ -325,8 +325,12 @@ pub struct Place {
 
 /// Linie en kant van elke plek. De linie komt van de rol met bal (FM noemt de plek naar de
 /// opstelling met bal) en anders van de rol zonder bal. De kant staat niet in het tactiekblok:
-/// FM zet de plekken zonder bal per linie van rechts naar links, dus van twee brede plekken in
-/// dezelfde linie is de eerste rechts en de tweede links (zo gezien op de Ajax-save; afgeleid).
+/// FM zet de plekken zonder bal per linie van rechts naar links (zo gezien op de Ajax-save). Per
+/// rij zonder bal (`oop_row`) is een plek vóór het midden rechts en ná het midden links; een brede
+/// linie met bal neemt die kanten over als ze evenveel rechts als links geven. Zo blijft een
+/// wingback die zonder bal naar het middenveld schuift aan zijn kant (3-1-3-3-melding van 6 dec
+/// 2026). Anders, als terugval: de brede plekken van die linie op volgorde zonder bal, in paren
+/// rechts, links. Afgeleid, niet gemeten.
 pub fn places(t: &Tactic) -> Vec<Place> {
     let mut out: Vec<Place> = t
         .slots
@@ -336,10 +340,32 @@ pub fn places(t: &Tactic) -> Vec<Place> {
             Place { line, side: Side::Centre, ip: s.ip, oop: s.oop, uid: s.uid, oop_order: s.oop_order }
         })
         .collect();
+    // kant per rij zonder bal: vóór het midden rechts, erna links, precies in het midden geen
+    let mut row_side = vec![Side::Centre; out.len()];
+    for row in 0..6u8 {
+        let mut idx: Vec<usize> = (0..out.len()).filter(|&i| oop_row(out[i].oop.map(oop_line).unwrap_or(out[i].line)) == row).collect();
+        idx.sort_by_key(|&i| out[i].oop_order);
+        let mid = (idx.len() as f32 - 1.0) / 2.0;
+        for (k, &i) in idx.iter().enumerate() {
+            if idx.len() > 1 && (k as f32) < mid {
+                row_side[i] = Side::Right;
+            } else if idx.len() > 1 && (k as f32) > mid {
+                row_side[i] = Side::Left;
+            }
+        }
+    }
     for wide in [Line::WideBack, Line::Wide] {
         let mut idx: Vec<usize> = (0..out.len()).filter(|&i| out[i].line == wide).collect();
+        let rights = idx.iter().filter(|&&i| row_side[i] == Side::Right).count();
+        let lefts = idx.iter().filter(|&&i| row_side[i] == Side::Left).count();
+        if rights > 0 && rights == lefts && rights + lefts == idx.len() {
+            for &i in &idx {
+                out[i].side = row_side[i];
+            }
+            continue;
+        }
         idx.sort_by_key(|&i| out[i].oop_order);
-        // paren: rechts, links; een brede plek zonder tegenhanger houdt beide kanten open
+        // terugval, paren: rechts, links; een brede plek zonder tegenhanger houdt beide kanten open
         for pair in idx.chunks(2) {
             if let [r, l] = pair {
                 out[*r].side = Side::Right;
@@ -348,6 +374,20 @@ pub fn places(t: &Tactic) -> Vec<Place> {
         }
     }
     out
+}
+
+/// De rij zonder bal waarin een linie staat (keeper, verdediging, controleurs, middenveld,
+/// aanvallende middenvelders, spitsen): backs en wingbacks horen bij de verdediging,
+/// vleugelmiddenvelders en buitenspelers bij het middenveld.
+fn oop_row(line: Line) -> u8 {
+    match line {
+        Line::Keeper => 0,
+        Line::CentreBack | Line::WideBack => 1,
+        Line::DefMid => 2,
+        Line::CentreMid | Line::Wide | Line::DefOrCentreMid => 3,
+        Line::AttMid | Line::CentreOrAttMid => 4,
+        Line::Striker => 5,
+    }
 }
 
 // ---- score ------------------------------------------------------------------------------------
@@ -516,6 +556,23 @@ mod tests {
         assert_eq!((p[9].line, p[9].side), (Line::Wide, Side::Left));
         assert_eq!(p[5].line, Line::DefOrCentreMid);
         assert_eq!(p[10].line, Line::Striker);
+    }
+
+    #[test]
+    fn wing_back_that_steps_up_keeps_its_side() {
+        // drie centrale verdedigers met twee wingbacks; zonder bal zakt de linker wingback in een
+        // viermansdefensie en schuift de rechter naar het middenveld (3-1-3-3-melding, 6 dec 2026).
+        // met bal: GK CB CB CB WB(L) WB(R) DM CM IF(R) PW(L) CFD
+        // zonder bal, rechts naar links: GK | WCB CB WCB WB(L) | DM | WM(R) W CM WM(L) | CFD
+        let ip = [0u8, 1, 1, 1, 3, 3, 4, 5, 27, 43, 11];
+        let oop = [0u8, 6, 3, 6, 12, 35, 15, 20, 38, 35, 42];
+        let order = [0u8, 1, 2, 3, 4, 6, 5, 8, 7, 9, 10];
+        let t = Tactic { index: 0, style: String::new(), slots: (0..11).map(|i| Slot { uid: Some(i as u32), ip: Some(ip[i]), oop: Some(oop[i]), oop_order: order[i] }).collect() };
+        let p = places(&t);
+        assert_eq!((p[4].line, p[4].side), (Line::WideBack, Side::Left));
+        assert_eq!((p[5].line, p[5].side), (Line::WideBack, Side::Right));
+        assert_eq!((p[8].line, p[8].side), (Line::Wide, Side::Right));
+        assert_eq!((p[9].line, p[9].side), (Line::Wide, Side::Left));
     }
 
     #[test]
