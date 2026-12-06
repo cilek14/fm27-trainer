@@ -1041,6 +1041,29 @@ mod tests {
         assert!(k.leave().is_empty());
     }
 
+    /// "Yok" slotlarına yazma açıkken FM pazar kurulumunda 600'ü geri koyar: uygulamanın yazdığına göre
+    /// gerçek geri alma sayılır (fren çalışır); ayarı değiştirmek `plan_key`'i değiştirir, sayaç sıfırlanır.
+    #[test]
+    fn locked_600_coming_back_counts_as_revert_and_setting_resets_counters() {
+        let mut k = KeepState::default();
+        let plan = [2u16, 301, 300];
+        k.note_written(&wrote_tuesday(d(23), [600, 600, 600], plan), true);
+        for i in 1..=4 {
+            let r = k.note_written(&wrote_tuesday(d(23), [600, 600, 600], plan), true);
+            assert_eq!(r[0].fm_changed, Some(true), "600 geri geldi = FM değiştirdi");
+            assert_eq!(r[0].gave_up, i == 4);
+        }
+        assert!(k.leave().contains(&d(25)));
+        let eff = Effectiveness::default();
+        let off = PlannerSettings::default();
+        let on = PlannerSettings { write_locked_slots: true, ..Default::default() };
+        assert_ne!(plan_key(&eff, &off), plan_key(&eff, &on));
+        k.set_plan_key(plan_key(&eff, &off));
+        k.given_up.insert(d(25), d(23));
+        k.set_plan_key(plan_key(&eff, &on));
+        assert!(k.leave().is_empty() && k.revert_counts.is_empty());
+    }
+
     #[test]
     fn write_for_a_team_switched_away_keeps_its_recovery_slots() {
         let mut k = KeepState::default();

@@ -492,6 +492,37 @@ fn set_week_keeps_locked_600_slots() {
     assert_eq!(day(w.weeks[0], 6), [300, 5, 1], "geen 600 in een open vak");
 }
 
+/// İsteğe bağlı `allow_locked`: kilitli 600 slotlarına da yazılır (üç slotu 600 olan gün dahil), ama 600
+/// olmayan bir slota yine 600 yazılmaz; maç/seyahat günleri ve 500/402/600 dışı istekler eskisi gibi.
+#[test]
+fn set_week_allow_locked_writes_600_slots() {
+    let _g = reset(Abi::Msvc);
+    let base = 0x7FF6_0000_0000u64;
+    with(|s| s.images.push(Image { path: r"C:\fm\game_plugin.dll".into(), id: Some("PE-6AE565AF-1821C000".into()), start: base, end: base + 0x1821_C000, segments: Vec::new() }));
+    let w = build_world(&game::WIN, base, 0x5705818, Some(0x56AF378), 0x28);
+    let set = |rec: u64, d: u64, c: [u16; 3]| {
+        let bytes: Vec<u8> = c.iter().flat_map(|x| x.to_le_bytes()).collect();
+        assert!(mem::sys::write_raw(rec + 0x10 + d * 8 + 2, &bytes));
+    };
+    set(w.weeks[0], 2, [600, 600, 600]); // wo: hele dag op slot
+    set(w.weeks[0], 3, [300, 600, 600]); // do
+    set(w.weeks[0], 5, [600, 500, 600]); // za: wedstrijd, blijft van FM
+    let mut days = vec![[4u16, 5, 1]; 7];
+    days[3] = [4, 600, 2]; // do: 600 in een kilitli vak = niets veranderen daar
+    days[6] = [600, 5, 1]; // zo: 600 in een open vak
+    let req = json!({"cmd": "set_week", "start": {"year": 2027, "doy": 74}, "days": days, "allow_locked": true});
+    let r = call(req).unwrap();
+    assert_eq!(r["days"], 4, "wo, do, vr en zo");
+    let day = |rec: u64, d: u64| -> [u16; 3] {
+        let b = rec + 0x10 + d * 8;
+        [mem::u16_at(b + 2).unwrap(), mem::u16_at(b + 4).unwrap(), mem::u16_at(b + 6).unwrap()]
+    };
+    assert_eq!(day(w.weeks[0], 2), [4, 5, 1], "hele dag op slot wordt geschreven");
+    assert_eq!(day(w.weeks[0], 3), [4, 600, 2]);
+    assert_eq!(day(w.weeks[0], 5), [600, 500, 600], "wedstrijddag blijft");
+    assert_eq!(day(w.weeks[0], 6), [300, 5, 1], "geen 600 in een open vak");
+}
+
 #[test]
 fn unknown_build_is_read_only() {
     let _g = reset(Abi::Msvc);

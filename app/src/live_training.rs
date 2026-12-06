@@ -301,36 +301,18 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
         let kind = kinds[i];
         let cw = CalendarWeek { start: *start, kind, matches, note: String::new() };
         let plan = planner::plan_week(&cw, prev_sun, next_mon, &proj, settings, upcoming_no);
-        let mut planned = cur.clone();
-        let mut editable = [false; 7];
-        for d in 0..7 {
-            let date = *start + Duration::days(d as i64);
-            // een code die de app niet kent (leeg vak, nieuw soort dag) laat de module ook ongemoeid
-            editable[d] = date > today && !is_match_or_travel(&cur[d]) && cur[d].iter().all(|c| *c <= 600);
-            // FM bu günü defalarca geri aldı: otomatik koruma artık ona dokunmaz
-            if keep.leave.contains(&date) {
-                editable[d] = false;
-            }
-            if !editable[d] {
-                continue;
-            }
-            for s in 0..3 {
-                if let Some(code) = model::session_code(&plan.days[d].slots[s]) {
-                    if !matches!(code, 500 | 402 | 600) {
-                        planned[d][s] = code;
-                    }
-                }
-            }
-        }
-        // FM'nin kilitli "Yok" slotları (600) FM'de kalır; oraya planlanan seanslar açık Rest slotlarına
+        let codes: Vec<[Option<u16>; 3]> =
+            plan.days.iter().map(|d| [0, 1, 2].map(|s| model::session_code(&d.slots[s]))).collect();
         let roles: Vec<planner::DayRole> = plan.days.iter().map(|d| d.role).collect();
         let rank = |c: u16| session_rank(c, &proj, settings);
         let light = plan.load == planner::Load::Light;
-        fit_to_open_slots(cur, &mut planned, &mut editable, &roles, light, &rank);
+        let (mut planned, editable) =
+            place_week(*start, today, cur, &codes, &keep.leave, &roles, light, &rank, settings.write_locked_slots);
         keep_fm_rest_for_recovery(*start, cur, &mut planned, &keep.app_recovery);
         // geschatte vooruitgang: de volgende week mikt op wat dan het zwakst is. Met kilitli slotlar telt
         // alleen wat echt in de kalender komt; zonder 600 blijft het de planning (zoals vroeger).
-        let targets = if cur.iter().flatten().any(|c| *c == 600) { area_counts(&planned) } else { plan.targets.clone() };
+        let locked = !settings.write_locked_slots && cur.iter().flatten().any(|c| *c == 600);
+        let targets = if locked { area_counts(&planned) } else { plan.targets.clone() };
         for f in crate::model::Factor::TACTICAL_AREAS {
             let n = targets.iter().find(|(x, _)| *x == f).map(|(_, n)| *n).unwrap_or(0);
             let mut v = proj.get(f);
@@ -348,6 +330,8 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
                 "cmd": "set_week",
                 "start": {"year": start.year(), "doy": start.ordinal()},
                 "days": planned,
+                // isteğe bağlı: yarı profesyonel kulübün kilitli "Yok" (600) slotlarına da yaz
+                "allow_locked": settings.write_locked_slots,
             });
             let r = agent::request(req).with_context(|| format!("week van {start} schrijven"))?;
             written = r.get("days").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
@@ -367,6 +351,50 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
         });
     }
     Ok(out)
+}
+
+/// Bir haftanın planını FM'nin takvimine yerleştirir: yazılacak kodlar ve düzenlenebilir günler.
+/// `codes` = planlayıcının gün/slot seans kodları. Yalnızca bugünden sonraki, maç/seyahat olmayan, bilinen
+/// kodlu ve otomatik korumanın bırakmadığı (`leave`) günler düzenlenir; 500/402/600 hiç planlanmaz.
+/// `write_locked` kapalıyken (varsayılan) FM'nin kilitli 600 slotları kalır ve oraya düşen seanslar
+/// `fit_to_open_slots` ile dağıtılır; açıkken (isteğe bağlı ayar) 600 slotlar her slot gibi plana yazılır,
+/// üç slotu 600 olan gün de düzenlenir.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn place_week(
+    start: NaiveDate,
+    today: NaiveDate,
+    cur: &[[u16; 3]],
+    codes: &[[Option<u16>; 3]],
+    leave: &HashSet<NaiveDate>,
+    roles: &[planner::DayRole],
+    light: bool,
+    rank: &dyn Fn(u16) -> (u8, f32),
+    write_locked: bool,
+) -> (Vec<[u16; 3]>, [bool; 7]) {
+    let mut planned = cur.to_vec();
+    let mut editable = [false; 7];
+    for d in 0..7.min(cur.len()) {
+        let date = start + Duration::days(d as i64);
+        // een code die de app niet kent (leeg vak, nieuw soort dag) laat de module ook ongemoeid
+        editable[d] = date > today && !is_match_or_travel(&cur[d]) && cur[d].iter().all(|c| *c <= 600);
+        // FM bu günü defalarca geri aldı: otomatik koruma artık ona dokunmaz
+        if leave.contains(&date) {
+            editable[d] = false;
+        }
+        if !editable[d] {
+            continue;
+        }
+        for s in 0..3 {
+            if let Some(code) = codes.get(d).and_then(|c| c[s]).filter(|c| !matches!(c, 500 | 402 | 600)) {
+                planned[d][s] = code;
+            }
+        }
+    }
+    // FM'nin kilitli "Yok" slotları (600) FM'de kalır; oraya planlanan seanslar açık Rest slotlarına
+    if !write_locked {
+        fit_to_open_slots(cur, &mut planned, &mut editable, roles, light, rank);
+    }
+    (planned, editable)
 }
 
 /// FM, uygulamanın yazdığı Recovery (301) slotlarını ilk gün geçişinde Rest'e (300) çeviriyor
@@ -739,6 +767,49 @@ mod tests {
         fit_to_open_slots(&cur, &mut planned, &mut ed, &[T; 7], false, &flat);
         assert_eq!(planned[1], [0, 600, 600]);
         assert!(ed[1], "slot 1 is open");
+    }
+
+    /// Pazartesi 24 Ağu 2026 başlayan hafta, bugün = pazartesi; plan her gün [Chance Creation, Recovery,
+    /// Rest] ve ilk gün maçlı plan (500) ile Yok (600) isteği.
+    fn locked_week() -> (Vec<[u16; 3]>, Vec<[Option<u16>; 3]>) {
+        let mut cur = vec![[300, 300, 300]; 7];
+        cur[1] = [600, 600, 600]; // Sal: tamamen kilitli
+        cur[2] = [300, 600, 600]; // Çar: kısmen kilitli
+        cur[4] = [600, 500, 600]; // Cum: maç
+        cur[5] = [402, 600, 600]; // Cmt: seyahat
+        let mut codes = vec![[Some(2), Some(301), Some(300)]; 7];
+        codes[3] = [Some(600), Some(500), Some(402)]; // Per: plan 600/500/402 isterse yazılmaz
+        (cur, codes)
+    }
+
+    #[test]
+    fn locked_slots_stay_when_setting_is_off() {
+        let (cur, codes) = locked_week();
+        let (planned, ed) = place_week(day(24), day(24), &cur, &codes, &HashSet::new(), &[T; 7], false, &flat, false);
+        assert_eq!(planned[1], [600, 600, 600], "kilitli gün FM'nin");
+        assert!(!ed[1]);
+        assert_eq!(planned[2][1..], [600, 600]);
+        assert!(planned.iter().zip(&cur).all(|(p, c)| (0..3).all(|s| (c[s] == 600) == (p[s] == 600))), "600 ne silinir ne yazılır");
+    }
+
+    #[test]
+    fn locked_slots_get_planned_codes_when_setting_is_on() {
+        let (cur, codes) = locked_week();
+        let leave: HashSet<NaiveDate> = [day(30)].into_iter().collect(); // Paz: otomatik koruma bıraktı
+        let (planned, ed) = place_week(day(24), day(24), &cur, &codes, &leave, &[T; 7], false, &flat, true);
+        assert_eq!(planned[0], cur[0], "bugün yazılmaz");
+        assert_eq!(planned[1], [2, 301, 300], "tamamen kilitli gün düzenlenir");
+        assert!(ed[1]);
+        assert_eq!(planned[2], [2, 301, 300], "kısmen kilitli gün");
+        assert_eq!(planned[3], [300, 300, 300], "plan 600/500/402 isterse hiçbiri yazılmaz");
+        assert_eq!(planned[4], [600, 500, 600], "maç günü FM'nin");
+        assert_eq!(planned[5], [402, 600, 600], "seyahat günü FM'nin");
+        assert!(!ed[4] && !ed[5]);
+        assert_eq!(planned[6], cur[6], "bırakılan gün");
+        assert!(!ed[6]);
+        for d in [1, 2, 3] {
+            assert!(planned[d].iter().all(|c| !matches!(c, 500 | 402 | 600)), "gün {d}: 600/500/402 yazılmaz");
+        }
     }
 
     #[test]

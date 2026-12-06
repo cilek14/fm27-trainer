@@ -1312,8 +1312,9 @@ pub fn training_weeks() -> Result<(FmDate, Vec<Week>), String> {
 }
 
 /// Schrijft de sessies van één week, alleen voor dagen ná de huidige spel-datum. Wedstrijd-
-/// en reisdagen (500/402) blijven altijd zoals FM ze heeft gezet.
-pub fn set_week(start: FmDate, days: &[[u16; 3]]) -> Result<usize, String> {
+/// en reisdagen (500/402) blijven altijd zoals FM ze heeft gezet. `allow_locked` (isteğe bağlı, varsayılan
+/// kapalı): yarı profesyonel kulübün kilitli "Yok" (600) slotlarına da yazılır; 600 olmayan slota 600 asla.
+pub fn set_week(start: FmDate, days: &[[u16; 3]], allow_locked: bool) -> Result<usize, String> {
     if days.len() != 7 {
         return Err("een week heeft 7 dagen".into());
     }
@@ -1347,10 +1348,11 @@ pub fn set_week(start: FmDate, days: &[[u16; 3]]) -> Result<usize, String> {
             continue;
         }
         // Kod 600 ("Yok", yarı profesyonel kulüplerde FM'nin kilitli slotu): FM onu geri alır, kullanıcı
-        // da değiştiremez. Böyle bir slota dokunma; 600 olmayan bir slota da 600 yazma.
+        // da değiştiremez. Böyle bir slota dokunma (yalnızca `allow_locked` isteğiyle yazılır); 600 olmayan
+        // bir slota da 600 yazma.
         let mut new = old;
         for s in 0..3 {
-            if old[s] != 600 && want[s] != 600 {
+            if want[s] != 600 && (old[s] != 600 || allow_locked) {
                 new[s] = want[s];
             }
         }

@@ -65,6 +65,7 @@ Haftada 2+ maç olan yoğun dönemlerde veya kondisyon düştüğünde ekstra di
 ### 3. Uygula ve koru
 
 Oluşturulan haftalık programı tek tıkla FM27 takvimine yazın ve **Otomatik takip**'i açarak yardımcı antrenörün planı bozmasını otomatik geri alın.
+Yarı profesyonel kulüpler: FM'nin kilitli *Yok* slotlarına varsayılan olarak dokunulmaz; isteğe bağlı **Ayarlar → Planlayıcı → Yarı profesyonel izin günlerine de yaz ("Yok" slotları)** oralara da yazar. Bu FM'de elle yapılamaz ve hilesizlik kuralının dışına çıkar; o seansların oyuncuları gerçekten çalıştırıp çalıştırmadığı ölçülmedi.
 **Oyuncular** ve **Taktik** ekranlarında sakatlık riskini azaltan bireysel yoğunluk (`Korumacı` / `Dengeli` / `Gelişim`), oyuncunun kendi mevkisine uygun **Ek Odak** ve isteğe bağlı Topla / Topsuz taktik rolü senkronizasyonu uygulayın.
 
 <p align="center">
@@ -84,6 +85,8 @@ Oluşturulan haftalık programı tek tıkla FM27 takvimine yazın ve **Otomatik 
 | FM27'nin antrenman takvimine haftalık seansları yazar | Oyuncu özelliklerini (CA/PA, hız vb.) yükseltmez |
 | Bireysel yoğunluk, Ek Odak ve isteğe bağlı rol eğitimini oyunun arayüz olaylarıyla uygular | Moral, kondisyon, yorgunluk veya maç keskinliğini değiştirmez |
 | Kadro, fikstür, yaş, kondisyon ve özellikleri **salt-okunur** okur | Bütçe, transfer, sakatlık veya cezaya dokunmaz |
+
+Tek istisna, varsayılan olarak kapalı: isteğe bağlı **Yarı profesyonel izin günlerine de yaz ("Yok" slotları)** ayarı, FM'nin yarı profesyonel kulüplerde kilitlediği slotlara yazar; bu, oyunda elle yapabileceğinizin ötesine geçer.
 
 ---
 

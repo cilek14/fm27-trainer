@@ -25,7 +25,7 @@ aşağıdaki upstream notlarında geçen bu komutlar artık yok.
 
 ```
 app/                 uygulama (bin fm27-trainer): egui arayüzü, OCR, planlayıcı, canlı istemci
-  src/main.rs        CLI: analyze, windows, year, agent '<json>', agent-serve, train [--write], start-fm
+  src/main.rs        CLI: analyze, windows, year, agent '<json>', agent-serve, train [--write] [--allow-locked], start-fm
   src/gui.rs         kabuk, ayarlar (Settings), Takım analizi / Takvim / Taktik / Ayarlar sayfaları
   src/home.rs        "Bu hafta" ana ekranı
   src/individual.rs  Oyuncular: kondisyon, darboğazlar, bireysel yoğunluk, Additional Focus, rol senkronu
@@ -112,6 +112,19 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
   tabanı: planlayıcı haftaya kondisyon (302/303/304/322) koyduysa son hâlde en az biri kalır; kilitli güne düşmüşse
   önce o yerleşir (Rest slotu, yoksa en az önemli kondisyon dışı antrenman seansının yeri), haftanın son kondisyon
   seansı hiçbir seansla değiştirilmez.
+  **İsteğe bağlı: "Yok" slotlarına da yaz** (`PlannerSettings.write_locked_slots`, varsayılan kapalı, Ayarlar →
+  Planlayıcı; planlayıcı ayarları gibi takım başına, `plan_key`'e dahil, değişince geri alma sayacı sıfırlanır). Açıkken
+  `live_training::place_week` 600 slotları açık sayar (`fit_to_open_slots` çalışmaz), üç slotu 600 olan gün de
+  düzenlenir; `set_week` isteğine `"allow_locked": true` eklenir ve agent eski 600'ün yerine yazar. 600/500/402 yine
+  hiç yazılmaz; 600 olmayan slota 600 yazılmaz (agent bayraktan bağımsız). CLI: `train --write --allow-locked`.
+  FM pazar kurulumunda 600'ü geri koyarsa bu gerçek geri alma sayılır (`last_written` / `note_revert` freni).
+  1.5.3 öncesi davranış; FM'de elle yapılamaz, no-cheat kuralının dışında. **Canlı test edilmedi:** o seansların
+  oyuncuları gerçekten çalıştırıp çalıştırmadığı ve FM'nin yazılanı ne zaman geri aldığı ölçülmedi. Tamamen 300/320/600
+  olan hafta hâlâ dinlenme haftası sayılır (`is_rest_week`) ve yazılmaz.
+  Açıkken FM her pazar kurulumunda kilitleri geri koyar; uygulama o günleri "FM değiştirdi" olarak kaydedip plana
+  geri yazar (beklenen davranış). Ayarı kapatmak kilitleri geri getirmez: FM bir sonraki pazar kurulumunda yeniden
+  kilitler ya da kayıt kaydetmeden yeniden yüklenir. macOS'ta FM içinde çalışan eski modül `allow_locked`'ı sessizce
+  yok sayar (600'e yazmaz); yeni modül gerekir.
 - **FM'nin haftalık yeniden kurulumu ve otomatik koruma** (2 Ara 2026, Steam 26797085 Windows, Maidenhead test save'i,
   19→26 Ağu 2026, uygulama kapalı, 0,4 sn'de bir salt okuma): FM antrenman takvimini haftada bir kez, **pazar günü
   (pazartesiye geçmeden ~6 sn önce)** yeniden kurar: başlayan haftayı ve sonrakini; sonraki haftanın 600 kilitlerini o

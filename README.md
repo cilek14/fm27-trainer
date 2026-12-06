@@ -65,6 +65,7 @@ Busy 2+ match weeks or low squad condition automatically add extra rest, while F
 ### 3. Apply and protect
 
 Write the generated week into FM27's calendar with one click, and enable **Auto-keep on plan** so any assistant manager override is restored automatically.
+Semi-pro clubs: FM's locked *None* slots are left alone by default; the opt-in **Settings → Planner → Also write to semi-pro off days ("None" slots)** writes there too. That is not possible by hand in FM and goes beyond the no-cheat rule; whether those sessions actually train players is unmeasured.
 On **Players** and **Tactics**, apply injury-safe individual intensity (`Protective` / `Balanced` / `Development`), natural-position **Additional Focus**, and optional In-Possession / Out-of-Possession tactic role sync.
 
 <p align="center">
@@ -84,6 +85,8 @@ On **Players** and **Tactics**, apply injury-safe individual intensity (`Protect
 | Writes weekly training sessions into FM27's calendar | Never boosts player attributes (CA/PA, pace, etc.) |
 | Sets Individual Intensity, Additional Focus & optional role training via native UI events | Never edits morale, condition, fatigue, match sharpness, or tactical understanding |
 | Reads squad, fixtures, age, condition, and attributes **read-only** | Never touches budgets, transfers, injuries, or bans |
+
+One exception, off by default: the optional **Also write to semi-pro off days ("None" slots)** setting writes into slots FM locks for semi-pro clubs, which goes beyond what you can do by hand in the game.
 
 ---
 
