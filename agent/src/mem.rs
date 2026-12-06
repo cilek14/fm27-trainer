@@ -3,12 +3,15 @@
 //!
 //! - macOS: de module draait ín FM; het eigen proces via de Mach-API.
 //! - Windows: de app leest fm.exe van buitenaf (ReadProcessMemory / WriteProcessMemory).
+//! - Linux: fm.exe draait onder Steam Proton (Wine); de app leest het van buitenaf via /proc en
+//!   process_vm_readv / process_vm_writev. Het is de Windows-binary: Abi::Msvc, PE-build-id's.
 //! - tests: een gesimuleerd geheugen, zodat de spellogica zonder FM te testen is.
 
 /// Hoe de C++-compiler van FM klassen en RTTI opslaat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Abi {
-    /// clang op macOS
+    /// clang op macOS (op Linux draait de Windows-build onder Proton: daar nooit)
+    #[cfg_attr(all(target_os = "linux", not(test)), allow(dead_code))]
     Itanium,
     /// MSVC op Windows
     Msvc,
@@ -41,9 +44,20 @@ pub struct Region {
     pub private: bool,
 }
 
-pub use sys::{abi, images, pid, read_into, regions};
-#[cfg(any(windows, test))]
+pub use sys::{abi, images, pid, read_into, regions, untested_host};
+#[cfg(any(windows, target_os = "linux", test))]
 pub use sys::{attach, find_fm, fm_exe};
+
+/// Waar de app draait: "macos", "windows" of "linux-proton" (de indeling volgt `abi()`).
+pub fn host() -> &'static str {
+    if untested_host() {
+        "linux-proton"
+    } else if abi() == Abi::Msvc {
+        "windows"
+    } else {
+        "macos"
+    }
+}
 
 pub fn read_bytes(addr: u64, len: usize) -> Option<Vec<u8>> {
     let mut v = vec![0u8; len];
@@ -337,6 +351,10 @@ mod sys {
         Abi::Itanium
     }
 
+    pub fn untested_host() -> bool {
+        false
+    }
+
     pub fn pid() -> u32 {
         std::process::id()
     }
@@ -453,6 +471,10 @@ mod sys {
 
     pub fn abi() -> Abi {
         Abi::Msvc
+    }
+
+    pub fn untested_host() -> bool {
+        false
     }
 
     pub fn pid() -> u32 {
@@ -634,6 +656,331 @@ mod sys {
     }
 }
 
+// ---- Linux: /proc lezen (zuivere functies, ook in de tests) ------------------------------
+
+/// Tekst uit /proc (maps, comm, cmdline, stat) omzetten. Zonder systeemaanroepen, zodat het op
+/// elk platform te testen is.
+#[cfg(any(target_os = "linux", test))]
+pub mod procfs {
+    /// Eén regel van /proc/<pid>/maps.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct MapLine {
+        pub start: u64,
+        pub end: u64,
+        /// 1 lezen, 2 schrijven, 4 uitvoeren (zoals `Region::prot`)
+        pub prot: i32,
+        /// gedeeld (`s`) in plaats van privé/copy-on-write (`p`)
+        pub shared: bool,
+        pub offset: u64,
+        /// bestand of pseudo-naam (`[heap]`, `[stack]`, `[anon:…]`); leeg = anoniem
+        pub path: String,
+    }
+
+    /// "7f00…-7f01… rw-p 00000000 08:02 1234   /pad/met spaties/game_plugin.dll"
+    pub fn parse_maps(text: &str) -> Vec<MapLine> {
+        text.lines().filter_map(parse_map_line).collect()
+    }
+
+    fn parse_map_line(line: &str) -> Option<MapLine> {
+        let mut rest = line.trim_start();
+        let mut field = || -> Option<&str> {
+            let r = rest.trim_start();
+            let end = r.find(char::is_whitespace).unwrap_or(r.len());
+            let (f, tail) = r.split_at(end);
+            rest = tail;
+            (!f.is_empty()).then_some(f)
+        };
+        let range = field()?;
+        let perms = field()?.as_bytes();
+        let offset = u64::from_str_radix(field()?, 16).ok()?;
+        let _dev = field()?;
+        let _inode = field()?;
+        let path = rest.trim().to_string();
+        let (a, b) = range.split_once('-')?;
+        let start = u64::from_str_radix(a, 16).ok()?;
+        let end = u64::from_str_radix(b, 16).ok()?;
+        if perms.len() < 4 || end <= start {
+            return None;
+        }
+        let prot = (perms[0] == b'r') as i32 | ((perms[1] == b'w') as i32) << 1 | ((perms[2] == b'x') as i32) << 2;
+        Some(MapLine { start, end, prot, shared: perms[3] == b's', offset, path })
+    }
+
+    /// Bestandsnaam van een Linux- of Windows-pad.
+    pub fn file_name(path: &str) -> &str {
+        path.trim_end_matches(" (deleted)").rsplit(['/', '\\']).next().unwrap_or("")
+    }
+
+    /// Privé procesgeheugen (de heap van Wine/FM): anoniem, `[heap]`, `[stack…]` of `[anon:…]`.
+    /// Gemapte bestanden en kernelpagina's (`[vdso]`, `[vvar]`, `[vsyscall]`) niet.
+    pub fn is_private(m: &MapLine) -> bool {
+        !m.shared && (m.path.is_empty() || m.path == "[heap]" || m.path.starts_with("[stack") || m.path.starts_with("[anon:"))
+    }
+
+    /// Een kernelgebied dat niet gelezen kan of mag worden.
+    pub fn is_kernel(m: &MapLine) -> bool {
+        matches!(m.path.as_str(), "[vdso]" | "[vvar]" | "[vvar_vclock]" | "[vsyscall]") || m.start >= 0x0000_8000_0000_0000
+    }
+
+    fn is_fm_exe(arg: &str) -> bool {
+        file_name(arg).eq_ignore_ascii_case("fm.exe")
+    }
+
+    /// Argumenten uit /proc/<pid>/cmdline (gescheiden door NUL).
+    pub fn args(cmdline: &[u8]) -> Vec<String> {
+        cmdline.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect()
+    }
+
+    /// Is dit proces FM27 zelf (fm.exe onder Wine)? Wine zet `comm` op "fm.exe" en argv[0] op het
+    /// Windows-pad; een oudere Wine heeft argv[0] = wine(64)(-preloader) en argv[1] = fm.exe. De
+    /// startprocessen van Steam/Proton (reaper, python `proton waitforexitandrun …\fm.exe`,
+    /// pressure-vessel) hebben fm.exe alleen verderop in de regel en tellen niet.
+    pub fn is_fm_process(comm: &str, cmdline: &[u8]) -> bool {
+        if comm.trim().eq_ignore_ascii_case("fm.exe") {
+            return true;
+        }
+        let a = args(cmdline);
+        match a.as_slice() {
+            [first, ..] if is_fm_exe(first) => true,
+            [first, second, ..] => file_name(first).to_ascii_lowercase().starts_with("wine") && is_fm_exe(second),
+            _ => false,
+        }
+    }
+
+    /// Of game_plugin.dll in dit proces geladen is.
+    pub fn maps_game_plugin(maps: &[MapLine]) -> bool {
+        maps.iter().any(|m| file_name(&m.path).eq_ignore_ascii_case("game_plugin.dll"))
+    }
+
+    /// Kiest FM uit (pid, game_plugin geladen): eerst een proces met game_plugin, anders het eerste.
+    pub fn choose_fm(cands: &[(u32, bool)]) -> Option<u32> {
+        cands.iter().find(|(_, p)| *p).or(cands.first()).map(|(pid, _)| *pid)
+    }
+
+    /// Begin van elk gemapt bestand: regels met bestandsoffset 0 (de PE-header van een DLL onder
+    /// Wine, de ELF-header van een .so), met het einde van de aansluitende regels van hetzelfde
+    /// bestand. Een DLL die twee keer gemapt is, geeft twee items.
+    pub fn file_images(maps: &[MapLine]) -> Vec<(String, u64, u64)> {
+        let mut out: Vec<(String, u64, u64)> = Vec::new();
+        for (i, m) in maps.iter().enumerate() {
+            if m.offset != 0 || m.path.is_empty() || m.path.starts_with('[') {
+                continue;
+            }
+            let mut end = m.end;
+            for n in &maps[i + 1..] {
+                if n.path != m.path || n.offset == 0 {
+                    break;
+                }
+                end = n.end;
+            }
+            out.push((m.path.clone(), m.start, end));
+        }
+        out
+    }
+
+    /// Het pad van fm.exe: het gemapte bestand (Linux-pad), anders argv (een Wine-pad als
+    /// `Z:\home\…\fm.exe` wordt een Linux-pad; een ander station blijft zoals het is).
+    pub fn fm_exe_path(maps: &[MapLine], cmdline: &[u8]) -> Option<String> {
+        if let Some(m) = maps.iter().find(|m| m.path.starts_with('/') && is_fm_exe(&m.path)) {
+            return Some(m.path.trim_end_matches(" (deleted)").to_string());
+        }
+        let a = args(cmdline);
+        let exe = a.iter().take(2).find(|x| is_fm_exe(x))?;
+        let lower = exe.to_ascii_lowercase();
+        if lower.starts_with("z:\\") || lower.starts_with("z:/") {
+            return Some(exe[2..].replace('\\', "/"));
+        }
+        Some(exe.clone())
+    }
+
+    /// Starttijd van het proces (veld 22 van /proc/<pid>/stat): herkent een hergebruikte pid.
+    pub fn stat_starttime(stat: &str) -> Option<u64> {
+        // de naam (veld 2) staat tussen haakjes en kan spaties en ')' bevatten
+        let after = &stat[stat.rfind(')')? + 1..];
+        after.split_ascii_whitespace().nth(19)?.parse().ok()
+    }
+}
+
+// ---- Linux: fm.exe onder Steam Proton (Wine) van buitenaf -----------------------------------
+
+#[cfg(all(target_os = "linux", not(test)))]
+mod sys {
+    use super::procfs::{self, MapLine};
+    use super::{Abi, Image, Region, pe_layout, u32_at};
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+    static PID: AtomicU32 = AtomicU32::new(0);
+    static START: AtomicU64 = AtomicU64::new(0);
+
+    pub fn abi() -> Abi {
+        Abi::Msvc
+    }
+
+    /// Schrijven onder Wine is nog niet live getest: ook op een build met profiel alleen met
+    /// `allow_untested`.
+    pub fn untested_host() -> bool {
+        true
+    }
+
+    pub fn pid() -> u32 {
+        PID.load(Ordering::Acquire)
+    }
+
+    fn maps_of(pid: u32) -> std::io::Result<Vec<MapLine>> {
+        std::fs::read_to_string(format!("/proc/{pid}/maps")).map(|t| procfs::parse_maps(&t))
+    }
+
+    fn starttime(pid: u32) -> Option<u64> {
+        procfs::stat_starttime(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+    }
+
+    /// pid van fm.exe (onder Proton), als FM27 draait.
+    pub fn find_fm() -> Option<u32> {
+        let mut cands = Vec::new();
+        for e in std::fs::read_dir("/proc").ok()?.flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+            let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+            let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            // een zombie (FM net afgesloten) heeft geen geheugen meer
+            let zombie = std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|st| st.rsplit(')').next().and_then(|r| r.split_ascii_whitespace().next()) == Some("Z"));
+            if !zombie && procfs::is_fm_process(&comm, &cmdline) {
+                let plugin = maps_of(pid).map(|m| procfs::maps_game_plugin(&m)).unwrap_or(false);
+                cands.push((pid, plugin));
+            }
+        }
+        cands.sort_unstable();
+        procfs::choose_fm(&cands)
+    }
+
+    /// Pad van de draaiende fm.exe (Linux-pad als het te bepalen is). Raakt de verbinding niet.
+    pub fn fm_exe() -> Option<String> {
+        let pid = find_fm()?;
+        let maps = maps_of(pid).unwrap_or_default();
+        let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        procfs::fm_exe_path(&maps, &cmdline)
+    }
+
+    fn alive() -> bool {
+        let p = pid();
+        p != 0 && starttime(p) == Some(START.load(Ordering::Acquire))
+    }
+
+    fn ptrace_help(pid: u32, what: &str) -> String {
+        let scope = std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").map(|s| s.trim().to_string()).unwrap_or_else(|_| "?".into());
+        let me = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "fm27-trainer".into());
+        format!(
+            "fm.exe (pid {pid}) niet te lezen ({what}): Linux staat het lezen van een ander proces niet toe (kernel.yama.ptrace_scope = {scope}). \
+             Geef de app het recht: `sudo setcap cap_sys_ptrace=eip \"{me}\"`, of zet tot de volgende herstart `echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope`. \
+             / Cannot read fm.exe (pid {pid}, {what}): Linux does not allow reading another process (kernel.yama.ptrace_scope = {scope}). \
+             Grant the app access: `sudo setcap cap_sys_ptrace=eip \"{me}\"`, or until the next reboot run `echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope`."
+        )
+    }
+
+    /// Verbindt met fm.exe, opnieuw als FM intussen opnieuw is gestart.
+    /// Geeft (pid, of het een nieuwe verbinding is).
+    pub fn attach() -> Result<(u32, bool), String> {
+        if alive() {
+            return Ok((pid(), false));
+        }
+        PID.store(0, Ordering::Release);
+        let pid = find_fm().ok_or("FM27 (fm.exe onder Proton) draait niet / FM27 (fm.exe under Proton) is not running")?;
+        let start = starttime(pid).ok_or("FM27 (fm.exe) is net gestopt / FM27 (fm.exe) just exited")?;
+        let maps = maps_of(pid).map_err(|e| match e.kind() {
+            std::io::ErrorKind::PermissionDenied => ptrace_help(pid, "/proc/maps: EACCES"),
+            _ => format!("/proc/{pid}/maps: {e}"),
+        })?;
+        // proefles: het eerste leesbare gebied. Alleen een rechtenfout (of een verdwenen proces) is
+        // fataal; EFAULT op één gebied (bv. een bestandsmapping voorbij EOF) zegt niets over de rest
+        if let Some(m) = maps.iter().find(|m| m.prot & 1 == 1 && !procfs::is_kernel(m)) {
+            let mut b = [0u8; 8];
+            if let Err(e) = read_raw(pid, m.start, &mut b) {
+                match e.raw_os_error() {
+                    Some(libc::EPERM) => return Err(ptrace_help(pid, "EPERM")),
+                    Some(libc::EACCES) => return Err(ptrace_help(pid, "EACCES")),
+                    Some(libc::ESRCH) => return Err(format!("fm.exe (pid {pid}) is net gestopt / just exited: {e}")),
+                    _ => {}
+                }
+            }
+        }
+        START.store(start, Ordering::Release);
+        PID.store(pid, Ordering::Release);
+        Ok((pid, true))
+    }
+
+    fn read_raw(pid: u32, addr: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        let local = libc::iovec { iov_base: buf.as_mut_ptr() as *mut libc::c_void, iov_len: buf.len() };
+        let remote = libc::iovec { iov_base: addr as *mut libc::c_void, iov_len: buf.len() };
+        let n = unsafe { libc::process_vm_readv(pid as libc::pid_t, &local, 1, &remote, 1, 0) };
+        if n < 0 { Err(std::io::Error::last_os_error()) } else { Ok(n as usize) }
+    }
+
+    pub fn read_into(addr: u64, buf: &mut [u8]) -> bool {
+        let p = pid();
+        if addr < 0x1000 || buf.is_empty() || p == 0 {
+            return false;
+        }
+        matches!(read_raw(p, addr, buf), Ok(n) if n == buf.len())
+    }
+
+    pub fn write_raw(addr: u64, data: &[u8]) -> bool {
+        let p = pid();
+        if p == 0 || data.is_empty() {
+            return false;
+        }
+        let local = libc::iovec { iov_base: data.as_ptr() as *mut libc::c_void, iov_len: data.len() };
+        let remote = libc::iovec { iov_base: addr as *mut libc::c_void, iov_len: data.len() };
+        let n = unsafe { libc::process_vm_writev(p as libc::pid_t, &local, 1, &remote, 1, 0) };
+        if n >= 0 && n as usize == data.len() {
+            return true;
+        }
+        // een alleen-lezen of copy-on-write-pagina: /proc/<pid>/mem schrijft daar wel (FOLL_FORCE)
+        use std::os::unix::fs::FileExt;
+        match std::fs::OpenOptions::new().write(true).open(format!("/proc/{p}/mem")) {
+            Ok(f) => matches!(f.write_at(data, addr), Ok(n) if n == data.len()),
+            Err(_) => false,
+        }
+    }
+
+    fn size_of_image(base: u64) -> Option<u64> {
+        let nt = base + u32_at(base + 0x3C)? as u64;
+        Some(u32_at(nt + 24 + 56)? as u64)
+    }
+
+    /// Gemapte bestanden. Een PE-image (DLL/exe onder Wine) loopt tot SizeOfImage: Wine leest
+    /// secties met een niet-paginagrote bestandsuitlijning in anoniem geheugen, dat zo toch bij
+    /// het image hoort en buiten de heap-scan blijft (zoals MEM_IMAGE op Windows).
+    pub fn images() -> Vec<Image> {
+        let p = pid();
+        if p == 0 {
+            return Vec::new();
+        }
+        let maps = maps_of(p).unwrap_or_default();
+        procfs::file_images(&maps)
+            .into_iter()
+            .map(|(path, start, end)| match pe_layout(start) {
+                Some((segments, id)) => {
+                    let end = size_of_image(start).map(|s| start + s).unwrap_or(end).max(end);
+                    Image { path, id: Some(id), start, end, segments }
+                }
+                None => Image { path, id: None, start, end, segments: Vec::new() },
+            })
+            .collect()
+    }
+
+    pub fn regions() -> Vec<Region> {
+        let p = pid();
+        if p == 0 {
+            return Vec::new();
+        }
+        maps_of(p)
+            .unwrap_or_default()
+            .iter()
+            .filter(|m| m.prot & 1 == 1 && !procfs::is_kernel(m))
+            .map(|m| Region { start: m.start, end: m.end, prot: m.prot, private: procfs::is_private(m) })
+            .collect()
+    }
+}
+
 // ---- tests: gesimuleerd geheugen ----------------------------------------------------------
 
 #[cfg(test)]
@@ -653,10 +1000,12 @@ pub mod sys {
         pub images: Vec<Image>,
         /// çalışan FM'nin exe yolu (kurulum sihirbazı testleri)
         pub fm_exe: Option<String>,
+        /// Linux/Proton gibi yazmanın canlı test edilmediği bir ortam
+        pub untested_host: bool,
     }
 
     thread_local! {
-        pub static SIM: RefCell<Sim> = RefCell::new(Sim { abi: Abi::Itanium, blocks: Vec::new(), images: Vec::new(), fm_exe: None });
+        pub static SIM: RefCell<Sim> = RefCell::new(Sim { abi: Abi::Itanium, blocks: Vec::new(), images: Vec::new(), fm_exe: None, untested_host: false });
     }
 
     pub fn with<R>(f: impl FnOnce(&mut Sim) -> R) -> R {
@@ -665,6 +1014,10 @@ pub mod sys {
 
     pub fn abi() -> Abi {
         with(|s| s.abi)
+    }
+
+    pub fn untested_host() -> bool {
+        with(|s| s.untested_host)
     }
 
     pub fn pid() -> u32 {

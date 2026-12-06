@@ -1,5 +1,6 @@
 //! Verbinding met FM27. macOS: met de module die in FM meedraait (via een socket), en FM starten
 //! met die module. Windows: de app leest fm.exe zelf, met dezelfde code (crate fm27-agent).
+//! Linux: FM27 is de Windows-build onder Steam Proton; de app leest fm.exe zelf, zoals op Windows.
 
 use anyhow::Result;
 #[cfg(not(windows))]
@@ -20,7 +21,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 /// Of live-functies (lezen en schrijven in FM) op dit platform beschikbaar zijn.
-pub const LIVE_SUPPORTED: bool = cfg!(any(target_os = "macos", windows));
+pub const LIVE_SUPPORTED: bool = cfg!(any(target_os = "macos", windows, target_os = "linux"));
 
 const STEAM_APP_ID: &str = "4530370";
 
@@ -29,13 +30,13 @@ fn socket_path() -> PathBuf {
     crate::data_dir().join("agent.sock")
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 pub fn request(_req: Value) -> Result<Value> {
     bail!("{}", crate::t!("Live-functies zijn niet beschikbaar op dit systeem.", "Live features are not available on this system."))
 }
 
-/// Voert één opdracht uit tegen fm.exe.
-#[cfg(windows)]
+/// Voert één opdracht uit tegen fm.exe (Windows, of onder Proton op Linux).
+#[cfg(any(windows, target_os = "linux"))]
 pub fn request(req: Value) -> Result<Value> {
     fm27_agent::request(&req).map_err(|e| anyhow::anyhow!(e))
 }
@@ -47,11 +48,11 @@ pub fn module_ready() -> bool {
         // na het afsluiten van FM blijft het socketbestand achter: dan niet verbinden
         socket_path().exists() && fm_running()
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         fm27_agent::fm_pid().is_some()
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         false
     }
@@ -76,19 +77,23 @@ pub fn request(req: Value) -> Result<Value> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn pgrep(name: &str) -> bool {
     Command::new("pgrep").args(["-x", name]).stdout(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
 }
 
 pub fn fm_running() -> bool {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         fm27_agent::fm_pid().is_some()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
         pgrep("Football Manager 27")
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+    {
+        false
     }
 }
 
@@ -124,9 +129,42 @@ fn agent_source() -> Option<PathBuf> {
     None
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 pub fn start_fm() -> Result<String> {
     bail!("{}", crate::t!("Live-functies zijn niet beschikbaar op dit systeem.", "Live features are not available on this system."))
+}
+
+/// Linux: FM27 via Steam (Proton) starten; de app leest fm.exe van buitenaf.
+#[cfg(target_os = "linux")]
+pub fn start_fm() -> Result<String> {
+    if fm_running() {
+        return Ok(crate::t!(
+            "FM27 draait al. Laad je save; de app verbindt vanzelf.",
+            "FM27 is already running. Load your save; the app connects automatically.",
+            "FM27 zaten çalışıyor. Kaydını yükle; uygulama kendiliğinden bağlanır."
+        )
+        .into());
+    }
+    let url = format!("steam://rungameid/{STEAM_APP_ID}");
+    let started = ["steam", "xdg-open"]
+        .iter()
+        .any(|cmd| Command::new(cmd).arg(&url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok());
+    if !started {
+        bail!(
+            "{} (steam {url})",
+            crate::t!(
+                "Steam niet gevonden. Start FM27 zelf via Steam (Proton).",
+                "Steam not found. Start FM27 yourself through Steam (Proton).",
+                "Steam bulunamadı. FM27'yi Steam (Proton) üzerinden kendin başlat."
+            )
+        );
+    }
+    Ok(crate::t!(
+        "FM27 wordt gestart via Steam. Laad je save; de app verbindt vanzelf.",
+        "FM27 is starting through Steam. Load your save; the app connects automatically.",
+        "FM27 Steam üzerinden başlatılıyor. Kaydını yükle; uygulama kendiliğinden bağlanır."
+    )
+    .into())
 }
 
 /// Windows: FM27 gewoon via Steam starten; de app leest het proces van buitenaf.
