@@ -262,4 +262,4 @@ half capture, and one gauge on the yellow panels.
 
 `FM27_PAGE=training|planning|club|squad|settings`, `FM27_LANG=nl|en`, and `FM27_SNAPSHOT=out.png` (the app
 saves a screenshot of its own window and quits, which works even when FM is full screen). The CLI has
-`fm27-trainer analyze <png> [--save]`, `train [--write]`, `agent '<json>'` and `start-fm`.
+`fm27-trainer analyze <png> [--save]`, `train [--write] [--allow-locked]`, `agent '<json>'` and `start-fm`.

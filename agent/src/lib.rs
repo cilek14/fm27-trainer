@@ -206,7 +206,8 @@ pub fn dispatch(req: &Value) -> Result<Value, String> {
         "set_week" => {
             let start: game::FmDate = serde_json::from_value(req.get("start").cloned().ok_or("start ontbreekt")?).map_err(|e| e.to_string())?;
             let days: Vec<[u16; 3]> = serde_json::from_value(req.get("days").cloned().ok_or("days ontbreekt")?).map_err(|e| e.to_string())?;
-            game::set_week(start, &days).map(|n| json!({"days": n}))
+            let allow_locked = req.get("allow_locked").and_then(|v| v.as_bool()).unwrap_or(false);
+            game::set_week(start, &days, allow_locked).map(|n| json!({"days": n}))
         }
         "undo" => game::undo_last().map(|l| json!({"undone": l})),
         "tactics" => tactic::tactics().map(|t| json!(t)),

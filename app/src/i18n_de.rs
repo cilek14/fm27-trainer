@@ -221,6 +221,8 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "Move Team Bonding to Sunday" => "Teambuilding auf Sonntag",
         "Move one Team Bonding to Sunday rest day" => "Ein Teambuilding auf den freien Sonntag legen",
         "Moves one Team Bonding session to Sunday's rest day" => "Legt eine Teambuilding-Einheit auf den Ruhetag am Sonntag",
+        "Also write to semi-pro off days (\"None\" slots)" => "Auch an Halbprofi-Ruhetagen schreiben (\"Keine\"-Slots)",
+        "Not possible by hand in FM; goes beyond the app's no-cheat rule. FM may show the sessions; whether they train players is unmeasured." => "In FM nicht von Hand möglich; geht über die No-Cheat-Regel der App hinaus. FM zeigt die Einheiten eventuell an; ob die Spieler davon trainieren, ist nicht gemessen.",
         "No .exe found inside the update archive." => "Keine .exe im Update-Archiv gefunden.",
         "No Football Manager window found. Is FM27 running?" => "Kein Football-Manager-Fenster gefunden. Läuft FM27?",
         "No Screen Recording permission. Switch on FM27 Training Assistant under System Settings → Privacy & Security → Screen Recording, then restart the app." => "Keine Berechtigung für Bildschirmaufnahme. Aktiviere FM27 Training Assistant unter Systemeinstellungen → Datenschutz & Sicherheit → Bildschirmaufnahme und starte neu.",

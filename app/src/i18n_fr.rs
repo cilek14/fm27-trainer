@@ -414,6 +414,8 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "Live connection is not available on this operating system." => "La connexion en direct n'est pas disponible sur ce système.",
         "Move Team Bonding to Sunday" => "Déplacer Cohésion au dimanche",
         "Moves one Team Bonding session to Sunday's rest day" => "Déplace une séance de Cohésion d'équipe au dimanche",
+        "Also write to semi-pro off days (\"None\" slots)" => "Écrire aussi les jours libres semi-pro (créneaux « Aucun »)",
+        "Not possible by hand in FM; goes beyond the app's no-cheat rule. FM may show the sessions; whether they train players is unmeasured." => "Impossible à la main dans FM ; dépasse la règle anti-triche de l'app. FM peut afficher les séances ; on ne sait pas si elles entraînent vraiment les joueurs.",
         "Open folder" => "Ouvrir le dossier",
         "Open settings" => "Ouvrir les réglages",
         "Plan settings:" => "Paramètres du plan :",

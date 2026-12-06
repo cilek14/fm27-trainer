@@ -380,6 +380,12 @@ pub struct PlannerSettings {
     /// Maçsız haftalarda (veya Pazar dinlenme gününde) 1 Takım Kaynaşması seansını Pazar gününe taşır.
     #[serde(default)]
     pub sunday_team_bonding: bool,
+    /// İsteğe bağlı (varsayılan kapalı): yarı profesyonel kulüplerde FM'nin kilitli "Yok" (600) slotlarına
+    /// da antrenman yaz (1.5.3 öncesi davranış). FM'de elle yapılamaz, no-cheat kuralının dışına çıkar;
+    /// o seansların oyuncuları gerçekten çalıştırıp çalıştırmadığı ölçülmedi. Takım başına (planlayıcı
+    /// ayarları gibi) ve `plan_key`'e dahil.
+    #[serde(default)]
+    pub write_locked_slots: bool,
     /// Live kadro kondisyonu (yalnızca canlı modda doldurulur; kaydedilmez).
     #[serde(skip)]
     pub squad_condition: Option<f32>,
@@ -418,6 +424,7 @@ impl Default for PlannerSettings {
             camp_mode: CampMode::Auto,
             preseason_intensity: PreSeasonIntensity::Heavy,
             sunday_team_bonding: false,
+            write_locked_slots: false,
             squad_condition: None,
         }
     }

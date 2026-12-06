@@ -178,7 +178,9 @@ fn cli(args: &[String]) -> Result<bool> {
         Some("train") => {
             let eff = load_effectiveness().context("nog geen uitgelezen waarden")?;
             let write = args.iter().any(|a| a == "--write");
-            let o = live_training::run(&eff, &planner::PlannerSettings::default(), write, &Default::default(), &Default::default())?;
+            // --allow-locked: yarı profesyonel kulübün kilitli "Yok" (600) slotlarına da yaz (varsayılan kapalı)
+            let settings = planner::PlannerSettings { write_locked_slots: args.iter().any(|a| a == "--allow-locked"), ..Default::default() };
+            let o = live_training::run(&eff, &settings, write, &Default::default(), &Default::default())?;
             println!("spel-datum {:?}, {} dagen geschreven", o.today, o.written_days);
             for w in &o.weeks {
                 println!("week {} ({}W, {})", w.start, w.matches, w.focus);

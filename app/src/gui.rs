@@ -3497,6 +3497,26 @@ impl App {
                 },
             );
 
+            // isteğe bağlı (varsayılan kapalı): yarı profesyonel kulübün kilitli "Yok" (600) slotlarına da yaz
+            theme::setting_row_tip(
+                ui,
+                t!(
+                    "Ook op semi-prof vrije dagen schrijven (\"Geen\"-vakken)",
+                    "Also write to semi-pro off days (\"None\" slots)",
+                    "Yarı profesyonel izin günlerine de yaz (\"Yok\" slotları)"
+                ),
+                None,
+                Some(t!(
+                    "In FM niet met de hand mogelijk; gaat verder dan de no-cheat-regel van de app. FM kan de sessies tonen; of spelers ervan trainen is niet gemeten.",
+                    "Not possible by hand in FM; goes beyond the app's no-cheat rule. FM may show the sessions; whether they train players is unmeasured.",
+                    "FM'de elle yapılamaz; uygulamanın hile yapmama kuralının dışına çıkar. FM seansları gösterebilir; oyuncuları gerçekten çalıştırıp çalıştırmadığı ölçülmedi."
+                )),
+                true,
+                |ui| {
+                    *dirty |= theme::toggle(ui, &mut app.settings.planner.write_locked_slots).changed();
+                },
+            );
+
             {
                 use individual::IntensityProfile;
                 let prof_opts: [(IntensityProfile, &str); 3] = [
