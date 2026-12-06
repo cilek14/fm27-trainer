@@ -1441,6 +1441,32 @@ impl App {
         ui.add_space(12.0);
     }
 
+    /// Elle yazmadan sonraki kalıcı not (FM'nin antrenman ekranı / pazar kurulumu); kapatılabilir.
+    fn render_train_note(&mut self, ui: &mut Ui) {
+        if self.live.train_note.is_empty() {
+            return;
+        }
+        let (c, ic) = if self.live.train_note_warn { (theme::WARNING, icon::WARNING) } else { (theme::INFO, icon::INFO) };
+        let mut close = false;
+        Frame::new().fill(theme::tint(c, 0.12)).stroke(Stroke::new(1.0_f32, theme::tint(c, 0.4))).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(theme::ic(ic).color(c));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    close = theme::small_button(ui, icon::X, true).clicked();
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true), |ui| {
+                        ui.label(RichText::new(&self.live.train_note).color(theme::TEXT));
+                    });
+                });
+            });
+        });
+        ui.add_space(12.0);
+        if close {
+            self.live.train_note.clear();
+            self.live.train_note_warn = false;
+        }
+    }
+
     fn render_global_strip(&mut self, ui: &mut Ui) {
         if self.live.connected && self.has_data() {
             return;
@@ -4252,6 +4278,9 @@ impl eframe::App for App {
                         // Taktik sayfası A takımın taktiğini okur: takım (alt yaş) seçimi orada anlamsız
                         if !matches!(self.page, Page::Settings | Page::Tactics) {
                             self.render_team_bar(ui, ctx);
+                        }
+                        if matches!(self.page, Page::Home | Page::Calendar) {
+                            self.render_train_note(ui);
                         }
                         match self.page {
                             Page::Home => {

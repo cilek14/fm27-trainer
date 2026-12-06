@@ -188,6 +188,10 @@ pub struct LiveState {
     pub status_error: bool,
     pub train_status: String,
     pub train_error: bool,
+    /// Elle yazmadan sonra kalıcı not (Ana ekran / Takvim): FM'nin açık antrenman ekranı yenilenmez; pazar günü
+    /// otomatik takip kapalıysa FM o gece yazılanın üzerine yazar (`train_note_warn`). Oyun günü değişince silinir.
+    pub train_note: String,
+    pub train_note_warn: bool,
     /// Aanpassen op een FM-build die nog niet live getest is (instelling van de gebruiker).
     pub allow_untested: bool,
     /// De build van FM is niet getest: de module staat op alleen lezen (tenzij toegestaan).
@@ -244,6 +248,38 @@ pub fn auto_interval(game_date: Option<NaiveDate>, date_changed: bool, next_week
     }
 }
 
+/// Elle yazma pazar günü yapıldı, otomatik takip kapalı ve yazılan haftalardan biri FM'nin o gece yeniden
+/// kurduğu iki haftadan (yarın başlayan hafta ve sonraki) biri mi? O zaman FM yazılanın üzerine yazar.
+pub fn sunday_rebuild_overwrites(today: Option<NaiveDate>, written_weeks: impl IntoIterator<Item = NaiveDate>, auto_keep: bool) -> bool {
+    use chrono::Datelike;
+    let Some(today) = today.filter(|d| d.weekday() == chrono::Weekday::Sun) else {
+        return false;
+    };
+    if auto_keep {
+        return false;
+    }
+    let (first, last) = (today + Duration::days(1), today + Duration::days(13));
+    written_weeks.into_iter().any(|start| start <= last && start + Duration::days(6) >= first)
+}
+
+/// FM'nin açık antrenman ekranı bellekteki değişikliği hemen göstermez.
+pub fn training_screen_hint() -> &'static str {
+    t!(
+        "Staat het trainingsscherm van FM open, dan toont het de wijziging niet meteen: ga naar een ander scherm en terug, of speel één dag door.",
+        "If FM's Training screen is open, it won't show the change right away: switch to another screen and back, or continue one day.",
+        "FM'nin antrenman ekranı açıksa değişiklik hemen görünmez: başka bir ekrana geçip geri dönün ya da bir gün ilerletin."
+    )
+}
+
+/// Pazar günü elle yazma, otomatik takip kapalı: FM bu gece iki haftayı yeniden kurar.
+pub fn sunday_rebuild_warning() -> &'static str {
+    t!(
+        "Het is zondag in FM: vannacht plant FM de komende twee weken opnieuw in en overschrijft deze wijziging. Zet \"Automatisch bijhouden\" aan of schrijf maandag opnieuw.",
+        "It's Sunday in FM: tonight FM re-plans the next two weeks and overwrites this change. Turn on \"Auto-keep on plan\" or write again on Monday.",
+        "FM'de bugün pazar: FM bu gece önümüzdeki iki haftayı yeniden planlar ve bu değişikliğin üzerine yazar. \"Otomatik takip\" ayarını açın ya da pazartesi yeniden yazın."
+    )
+}
+
 type FixturesResult = Result<(Choice, NaiveDate, Vec<crate::planner::CalendarWeek>), String>;
 
 /// Hızlı modda tam (planlayan) çalışmalar arası en uzun süre; arada yalnızca takvim özeti karşılaştırılır.
@@ -267,6 +303,8 @@ impl Default for LiveState {
             status_error: false,
             train_status: String::new(),
             train_error: false,
+            train_note: String::new(),
+            train_note_warn: false,
             allow_untested: false,
             untested_build: false,
             tactics: None,
@@ -679,6 +717,10 @@ impl LiveState {
         });
         self.train_rx = Some(rx);
         if !auto {
+            if write {
+                self.train_note.clear();
+                self.train_note_warn = false;
+            }
             self.train_status = if write { t!("Training wordt in FM gezet…", "Writing training into FM…").into() } else { t!("Plan wordt gemaakt…", "Building plan…").into() };
             self.train_error = false;
         }
@@ -686,6 +728,8 @@ impl LiveState {
 
     /// Elke frame: resultaten ophalen, automatisch verbinden en (optioneel) automatisch plannen.
     pub fn tick(&mut self, ctx: &egui::Context, eff: &Effectiveness, settings: &PlannerSettings, auto: bool) {
+        // `auto` = ayar "Otomatik takip"; aşağıda iş sonucunun `auto`'su (otomatik iş mi) onu gölgeler
+        let auto_keep_on = auto;
         if let Some(rx) = &self.rx {
             if let Ok(s) = rx.try_recv() {
                 self.rx = None;
@@ -763,6 +807,11 @@ impl LiveState {
                         if let Some(today) = o.today {
                             self.keep.prune(today);
                         }
+                        // oyun günü ilerledi: FM ekranı yenilendi ve pazar kurulumu geçti, eski not geçersiz
+                        if o.today.is_some() && self.game_today.is_some() && self.game_today != o.today {
+                            self.train_note.clear();
+                            self.train_note_warn = false;
+                        }
                         if wrote {
                             // per week: wat FM had en wat er is teruggezet
                             let now = chrono::Local::now();
@@ -810,14 +859,24 @@ impl LiveState {
                             } else if o.written_days == 0 {
                                 t!("Alles staat al volgens plan.", "Everything already follows the plan.").into()
                             } else {
-{
-                                    let n = o.written_days;
-                                    t!(
-                                        format!("{n} {} in FM gezet.", crate::i18n::plural(n, "dag", "dagen")),
-                                        format!("{n} {} written into FM.", crate::i18n::plural(n, "day", "days")),
-                                        format!("{n} gün FM'ye yazıldı.")
-                                    )
+                                let n = o.written_days;
+                                let done: String = t!(
+                                    format!("{n} {} in FM gezet.", crate::i18n::plural(n, "dag", "dagen")),
+                                    format!("{n} {} written into FM.", crate::i18n::plural(n, "day", "days")),
+                                    format!("{n} gün FM'ye yazıldı.")
+                                );
+                                let warn = sunday_rebuild_overwrites(
+                                    o.today,
+                                    o.weeks.iter().filter(|w| w.written > 0).map(|w| w.start),
+                                    auto_keep_on,
+                                );
+                                let mut note = training_screen_hint().to_string();
+                                if warn {
+                                    note = format!("{} {note}", sunday_rebuild_warning());
                                 }
+                                self.train_note = note.clone();
+                                self.train_note_warn = warn;
+                                format!("{done} {note}")
                             };
                             self.train_error = false;
                         }
@@ -882,6 +941,25 @@ impl LiveState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sunday_rebuild_warning_only_for_rebuilt_weeks_without_auto_keep() {
+        let d = |m, day| NaiveDate::from_ymd_opt(2027, m, day).unwrap();
+        let sun = Some(d(8, 15)); // pazar
+        // yarın başlayan hafta ve sonraki yeniden kurulur
+        assert!(sunday_rebuild_overwrites(sun, [d(8, 16)], false));
+        assert!(sunday_rebuild_overwrites(sun, [d(8, 23)], false));
+        assert!(sunday_rebuild_overwrites(sun, [d(9, 6), d(8, 23)], false));
+        // otomatik takip açıkken FM'nin kurulumu geri alınır: uyarı yok
+        assert!(!sunday_rebuild_overwrites(sun, [d(8, 16)], true));
+        // yalnızca daha uzak haftalar ya da biten hafta yazıldı
+        assert!(!sunday_rebuild_overwrites(sun, [d(8, 30), d(9, 6)], false));
+        assert!(!sunday_rebuild_overwrites(sun, [d(8, 9)], false));
+        assert!(!sunday_rebuild_overwrites(sun, std::iter::empty(), false));
+        // pazar değil ya da tarih bilinmiyor
+        assert!(!sunday_rebuild_overwrites(Some(d(8, 14)), [d(8, 16)], false));
+        assert!(!sunday_rebuild_overwrites(None, [d(8, 16)], false));
+    }
 
     #[test]
     fn training_for_never_lends_the_selected_teams_calendar_to_another_team() {
