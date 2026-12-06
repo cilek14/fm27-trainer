@@ -1,4 +1,4 @@
-# Builds FM27 Training Assistant for macOS (universal .dmg), Windows (.zip), and combined SHA256SUMS.txt.
+# Builds FM27 Training Assistant for macOS (universal .dmg), Windows (.zip), Linux (.tar.gz), and combined SHA256SUMS.txt.
 name: release
 
 on:
@@ -9,7 +9,7 @@ on:
       platform:
         description: "Platform to build"
         type: choice
-        options: [all, windows, macos]
+        options: [all, windows, macos, linux]
         default: all
 
 permissions:
@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   macos:
-    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'windows'
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -65,7 +65,7 @@ jobs:
           generate_release_notes: true
 
   windows:
-    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos'
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -117,9 +117,50 @@ jobs:
             dist/FM27-Training-Assistant-Setup.exe
           generate_release_notes: true
 
+  linux:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # xcap (window capture: X11/Wayland via PipeWire, bindgen → libclang) and eframe (X11/Wayland, EGL)
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libclang-dev libpipewire-0.3-dev \
+            libegl-dev libgbm-dev libwayland-dev libxkbcommon-dev libx11-dev libxcb1-dev libxrandr-dev libdbus-1-dev
+      - run: cargo test --workspace
+      - name: Build release binary (path-clean)
+        run: |
+          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/src --remap-path-prefix=$HOME=/home"
+          cargo build --release -p fm27-trainer
+      # The updater (app/src/updater.rs) picks `*linux*<arch>*.tar.gz` and replaces the running binary with the
+      # `fm27-trainer` ELF inside it.
+      - name: Package
+        run: |
+          mkdir -p dist/pkg
+          cp target/release/fm27-trainer dist/pkg/fm27-trainer
+          strip dist/pkg/fm27-trainer
+          chmod 755 dist/pkg/fm27-trainer
+          tar -C dist/pkg -czf dist/FM27-Training-Assistant-Linux-x86_64.tar.gz fm27-trainer
+          (cd dist && sha256sum FM27-Training-Assistant-Linux-x86_64.tar.gz > SHA256SUMS-linux.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FM27-Training-Assistant-Linux
+          path: dist/FM27-Training-Assistant-Linux-x86_64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sha256-linux
+          path: dist/SHA256SUMS-linux.txt
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: dist/FM27-Training-Assistant-Linux-x86_64.tar.gz
+          generate_release_notes: true
+
   checksums:
-    needs: [macos, windows]
-    if: always() && (needs.macos.result == 'success' || needs.windows.result == 'success')
+    needs: [macos, windows, linux]
+    if: always() && (needs.macos.result == 'success' || needs.windows.result == 'success' || needs.linux.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

@@ -581,11 +581,11 @@ impl Default for IndividualState {
 }
 
 fn cmd_file() -> PathBuf {
-    crate::data_dir().join("bepinex-intensity-cmd.json")
+    crate::bridge_install::bridge_out_dir().join("bepinex-intensity-cmd.json")
 }
 
 fn cmd_result_file() -> PathBuf {
-    crate::data_dir().join("bepinex-intensity-result.json")
+    crate::bridge_install::bridge_out_dir().join("bepinex-intensity-result.json")
 }
 
 /// Köprünün `current_focuses` değerinde "Additional Focus yok" (FM: "Yok"/"None").
@@ -601,11 +601,11 @@ fn focus_cur_name(state: &IndividualState, runtime_id: u32) -> Option<String> {
 
 /// Köprünün ekransız okuma komutu (bridge/TrainingRead.cs): yalnızca okuma, FM'de hiçbir şeyi değiştirmez.
 fn read_cmd_file() -> PathBuf {
-    crate::data_dir().join("bepinex-read-cmd.json")
+    crate::bridge_install::bridge_out_dir().join("bepinex-read-cmd.json")
 }
 
 fn read_result_file() -> PathBuf {
-    crate::data_dir().join("bepinex-read-result.json")
+    crate::bridge_install::bridge_out_dir().join("bepinex-read-result.json")
 }
 
 /// Ekransız okumanın tekrar aralığı; kadro değişince hemen yeniden istenir.
@@ -2130,7 +2130,7 @@ pub fn write_combined_recommendations(
 }
 
 fn write_cmd_payload(payload: Value) -> Result<(), String> {
-    let _ = std::fs::create_dir_all(crate::data_dir());
+    let _ = std::fs::create_dir_all(crate::bridge_install::bridge_out_dir());
     let path = cmd_file();
     let tmp = path.with_extension("json.tmp");
     let serialized = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
@@ -2285,7 +2285,7 @@ impl IndividualState {
         if !due || read_cmd_file().exists() {
             return; // köprü önceki komutu henüz almadı (FM kapalı, eski DLL): üst üste yazma
         }
-        let _ = std::fs::create_dir_all(crate::data_dir());
+        let _ = std::fs::create_dir_all(crate::bridge_install::bridge_out_dir());
         let path = read_cmd_file();
         let tmp = path.with_extension("json.tmp");
         let ok = serde_json::to_string(&read_cmd_payload(&ids))

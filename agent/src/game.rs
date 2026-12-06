@@ -406,7 +406,9 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
 /// (build-id van game_plugin, of aanpassen op deze build live getest is).
 pub fn build() -> (Option<String>, bool) {
     let id = mem::game_plugin().and_then(|i| i.id);
-    let tested = profile(id.as_deref()).is_some_and(|b| b.writes_tested);
+    // Linux (Proton): het profiel van de Windows-build geldt (zelfde binary), maar schrijven is
+    // onder Wine nog niet live getest: dan alleen met `allow_untested`
+    let tested = profile(id.as_deref()).is_some_and(|b| b.writes_tested) && !mem::untested_host();
     (id, tested)
 }
 
@@ -455,6 +457,12 @@ pub fn reset() {
 pub(crate) fn writes_allowed() -> Result<(), String> {
     let (id, tested) = build();
     if !tested && !allow_untested() {
+        if mem::untested_host() {
+            return Err(format!(
+                "schrijven onder Linux/Proton is nog niet getest ({}): alleen lezen. Zet in Instellingen 'Aanpassen op niet-geteste FM-versie' aan om het toch te proberen. / Writing under Linux/Proton is not verified yet ({0}): read-only. Turn on 'Allow changes on an untested FM build' in Settings to try anyway.",
+                id.unwrap_or_else(|| "?".into())
+            ));
+        }
         return Err(format!(
             "deze FM-versie ({}) is nog niet getest: alleen lezen. Zet in Instellingen 'Aanpassen op niet-geteste FM-versie' aan om het toch te proberen. / This FM build ({0}) is not verified yet: read-only. Turn on 'Allow changes on an untested FM build' in Settings to try anyway.",
             id.unwrap_or_else(|| "?".into())
