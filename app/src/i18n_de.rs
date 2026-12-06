@@ -48,6 +48,8 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "Auto rest threshold" => "Auto-Pause-Schwelle",
         "Auto-apply" => "Auto-Anwendung",
         "Auto-keep on plan" => "Plan automatisch schützen",
+        "If FM's Training screen is open, it won't show the change right away: switch to another screen and back, or continue one day." => "Ist der Trainingsbildschirm in FM geöffnet, zeigt er die Änderung nicht sofort: wechsle zu einem anderen Bildschirm und zurück oder spiele einen Tag weiter.",
+        "It's Sunday in FM: tonight FM re-plans the next two weeks and overwrites this change. Turn on \"Auto-keep on plan\" or write again on Monday." => "In FM ist Sonntag: heute Nacht plant FM die nächsten zwei Wochen neu und überschreibt diese Änderung. Schalte \"Plan automatisch schützen\" ein oder schreibe am Montag erneut.",
         "Auto-read" => "Auto-Lesen",
         "Auto-read from screen" => "Automatisch vom Bildschirm lesen",
         "Auto-scales on wide screens · Ctrl + / − / 0" => "Skaliert automatisch auf breiten Bildschirmen · Strg + / − / 0",

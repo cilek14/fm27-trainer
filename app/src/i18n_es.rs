@@ -379,6 +379,8 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "Tactical score" => "Puntuación táctica",
         "Activity log (last 20)" => "Registro de actividad (últimos 20)",
         "Auto-keep on plan" => "Mantener plan en auto",
+        "If FM's Training screen is open, it won't show the change right away: switch to another screen and back, or continue one day." => "Si la pantalla de Entrenamiento de FM está abierta, no mostrará el cambio enseguida: cambia a otra pantalla y vuelve, o avanza un día.",
+        "It's Sunday in FM: tonight FM re-plans the next two weeks and overwrites this change. Turn on \"Auto-keep on plan\" or write again on Monday." => "En FM es domingo: esta noche FM vuelve a planificar las próximas dos semanas y sobrescribe este cambio. Activa \"Mantener plan en auto\" o vuelve a escribir el lunes.",
         "Balanced week" => "Semana equilibrada",
         "Calendar" => "Calendario",
         "Development week" => "Semana de desarrollo",
