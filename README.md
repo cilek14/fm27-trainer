@@ -86,6 +86,8 @@ On **Players** and **Tactics**, apply injury-safe individual intensity (`Protect
 | Sets Individual Intensity, Additional Focus & optional role training via native UI events | Never edits morale, condition, fatigue, match sharpness, or tactical understanding |
 | Reads squad, fixtures, age, condition, and attributes **read-only** | Never touches budgets, transfers, injuries, or bans |
 
+One exception, off by default: the optional **Also write to semi-pro off days ("None" slots)** setting writes into slots FM locks for semi-pro clubs, which goes beyond what you can do by hand in the game.
+
 ---
 
 ## Install

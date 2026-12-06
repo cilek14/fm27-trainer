@@ -90,6 +90,11 @@ simulated memory for tests), `rtti.rs` (Itanium and MSVC RTTI) and `game.rs` (la
   every save seen; never written) and at least two thirds of the 21 slots hold known codes (≤ 600), five of them
   non-zero. `set_week` leaves a day with an unknown code alone. When nothing is found, the error lists how many
   candidates were seen and why near misses were rejected.
+- `set_week` request: `{"cmd": "set_week", "start": {"year", "doy"}, "days": [[s1, s2, s3] × 7], "allow_locked": bool}`.
+  Only days after the game date are written; match/travel days (500/402) and days with an unknown code stay FM's.
+  Code 600 ("None", FM's locked slot at semi-pro clubs) is never written into a non-600 slot. An existing 600 slot is
+  left alone unless `allow_locked` is `true` (optional, default `false`; sent by the app when the opt-in planner
+  setting "Also write to semi-pro off days" is on). An older in-FM module on macOS ignores the field and keeps the lock.
 - `game_plugin.dll` is packed: its sections are named `.xtext`, `.data1`, `.shared`, `.rodata`, `.sbss` (307 MB,
   filled while loading), `.rdata` (small) and so on, not the usual `.text`/`.data`/`.rdata`. The protector
   renames them per build: on Game Pass 0.9.2409.0 the TypeDescriptors are in `.00cfg`, the vtables in `.trace`

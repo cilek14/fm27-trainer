@@ -3505,11 +3505,11 @@ impl App {
                     "Also write to semi-pro off days (\"None\" slots)",
                     "Yarı profesyonel izin günlerine de yaz (\"Yok\" slotları)"
                 ),
-                None,
+                Some(t!("Alleen semi-profclubs", "Semi-pro clubs only", "Yalnızca yarı profesyonel kulüpler")),
                 Some(t!(
-                    "In FM niet met de hand mogelijk; gaat verder dan de no-cheat-regel van de app. FM kan de sessies tonen; of spelers ervan trainen is niet gemeten.",
-                    "Not possible by hand in FM; goes beyond the app's no-cheat rule. FM may show the sessions; whether they train players is unmeasured.",
-                    "FM'de elle yapılamaz; uygulamanın hile yapmama kuralının dışına çıkar. FM seansları gösterebilir; oyuncuları gerçekten çalıştırıp çalıştırmadığı ölçülmedi."
+                    "In FM niet met de hand mogelijk; gaat verder dan de no-cheat-regel van de app. FM kan de sessies tonen; of spelers ervan trainen is niet gemeten. Elke zondag zet FM de sloten terug; de app meldt die dagen als door FM gewijzigd en zet ze terug op het plan. Uitzetten herstelt de sloten niet: FM zet ze terug bij de volgende zondagse herbouw, of laad de save opnieuw zonder op te slaan.",
+                    "Not possible by hand in FM; goes beyond the app's no-cheat rule. FM may show the sessions; whether they train players is unmeasured. Each Sunday FM puts the locks back; the app logs those days as changed by FM and puts them back on plan. Turning this off does not restore the locks: FM re-locks at its next Sunday rebuild, or reload the save without saving.",
+                    "FM'de elle yapılamaz; uygulamanın hile yapmama kuralının dışına çıkar. FM seansları gösterebilir; oyuncuları gerçekten çalıştırıp çalıştırmadığı ölçülmedi. FM her pazar kilitleri geri koyar; uygulama o günleri FM'nin değiştirdiği günler olarak kaydeder ve plana geri döndürür. Kapatmak kilitleri geri getirmez: FM bir sonraki pazar kurulumunda yeniden kilitler ya da kaydı kaydetmeden yeniden yükleyin."
                 )),
                 true,
                 |ui| {

@@ -86,6 +86,8 @@ Yarı profesyonel kulüpler: FM'nin kilitli *Yok* slotlarına varsayılan olarak
 | Bireysel yoğunluk, Ek Odak ve isteğe bağlı rol eğitimini oyunun arayüz olaylarıyla uygular | Moral, kondisyon, yorgunluk veya maç keskinliğini değiştirmez |
 | Kadro, fikstür, yaş, kondisyon ve özellikleri **salt-okunur** okur | Bütçe, transfer, sakatlık veya cezaya dokunmaz |
 
+Tek istisna, varsayılan olarak kapalı: isteğe bağlı **Yarı profesyonel izin günlerine de yaz ("Yok" slotları)** ayarı, FM'nin yarı profesyonel kulüplerde kilitlediği slotlara yazar; bu, oyunda elle yapabileceğinizin ötesine geçer.
+
 ---
 
 ## Kurulum
