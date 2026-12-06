@@ -215,6 +215,8 @@ mod tests {
     use super::*;
 
     #[test]
+    // XDG yolları Unix yollarıdır: Windows'ta "/data" mutlak sayılmaz (sürücü harfi yok).
+    #[cfg(unix)]
     fn xdg_data_home_falls_back_for_missing_or_relative() {
         let home = Path::new("/home/u");
         assert_eq!(xdg_data_home(None, home), PathBuf::from("/home/u/.local/share"));
