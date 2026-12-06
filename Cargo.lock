@@ -1141,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "fm27-agent"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "libc",
  "serde",
@@ -1151,7 +1151,7 @@ dependencies = [
 
 [[package]]
 name = "fm27-trainer"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "anyhow",
  "chrono",
