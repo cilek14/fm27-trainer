@@ -199,8 +199,8 @@ pub const BUILDS: &[Build] = &[
     Build { id: "94CDDC80-8474-327A-85E0-E4FF95DC6893", label: "Steam 26385295 macOS Intel", writes_tested: false, current_date: 0x5CE3700, staff: 0x5D03230, clubs: 0x5D033A0 },
     Build { id: "DD0EE157-4C9C-31A7-81DD-0D1122E62FC7", label: "Steam 26577676 macOS Intel", writes_tested: false, current_date: 0x5CE3700, staff: 0x5D03230, clubs: 0x5D033A0 },
     // ---- 27.1.0 (17 Kas 2026), 27.1.1 (24 Kas), 27.2.0 (9 Ara), 27.2.1 (15 Ara 2026) ----
-    // Sabit yerler FMLibreEditor'ın profiles/fm27/ ölçümlerinden. Bu profiller bu projede canlı test edilmedi:
-    // `writes_tested: false`, kullanıcı `allow_untested` açana kadar yazma kilitli.
+    // Sabit yerler FMLibreEditor'ın profiles/fm27/ ölçümlerinden. Yalnızca Steam 27314995 Windows bu projede
+    // canlı test edildi; diğerleri `writes_tested: false`, kullanıcı `allow_untested` açana kadar yazma kilitli.
     // 17 Kasım güncellemesinin kalan profilleri
     Build { id: "PE-6AF5C68F-18878000", label: "Steam 26620374 Windows", writes_tested: false, current_date: 0x58268E0, staff: 0x587B900, clubs: 0x587BA70 },
     Build { id: "864625AF-9AA9-3254-8EC5-47E9D486132A", label: "Steam 26620374 macOS Intel", writes_tested: false, current_date: 0x5D33710, staff: 0x5D533B0, clubs: 0x5D53520 },
@@ -216,7 +216,11 @@ pub const BUILDS: &[Build] = &[
     Build { id: "523F319A-C8DA-3ECC-AD7F-BCCFAA17FE67", label: "Steam 27154886 macOS Intel", writes_tested: false, current_date: 0x5D9D7C0, staff: 0x5DBD4D0, clubs: 0x5DBD640 },
     Build { id: "PE-6B1323E5-17587000", label: "Game Pass 0.9.2667.0 Windows", writes_tested: false, current_date: 0x54019E0, staff: 0x545ED40, clubs: 0x545EEB0 },
     // 15 Aralık: 27.2.1
-    Build { id: "PE-6B1BD38E-188FF000", label: "Steam 27314995 Windows", writes_tested: false, current_date: 0x5884560, staff: 0x58D9710, clubs: 0x58D9880 },
+    // Canlı test (26 Ara 2026, Beşiktaş test save'i, 8 Eylül 2028): discover same:true, kulüp ve tarih FM
+    // ekranıyla aynı, 102 hafta okundu; 15 Eylül 2028'in 2. seansı 4 → 201, geri okumada yalnızca o slot
+    // değişti, undo takvimi bayt bayt geri döndürdü. Test edilmedi: FM antrenman ekranında görünmesi, oyun
+    // ilerleyince ya da kaydet/yükle sonrası kalıcılık, 27.2.1'de BepInEx köprüsü (kurulu değildi).
+    Build { id: "PE-6B1BD38E-188FF000", label: "Steam 27314995 Windows", writes_tested: true, current_date: 0x5884560, staff: 0x58D9710, clubs: 0x58D9880 },
     Build { id: "82818D44-7C55-3BFB-A26A-8A1DCE7805C9", label: "Steam 27314995 macOS arm64", writes_tested: false, current_date: 0x57EDE40, staff: 0x580F100, clubs: 0x580F270 },
     Build { id: "0C3C149C-84F0-3E0D-92F7-773921574D79", label: "Steam 27314995 macOS Intel", writes_tested: false, current_date: 0x5D9D7C0, staff: 0x5DBD4D0, clubs: 0x5DBD640 },
     Build { id: "PE-6B1BD113-178F4000", label: "Game Pass 0.9.2701.0 Windows", writes_tested: false, current_date: 0x54019E0, staff: 0x545ED40, clubs: 0x545EEB0 },

@@ -117,14 +117,14 @@ One exception, off by default: the optional **Also write to semi-pro off days ("
 
 | Store / Platform | Read data | Write training plan | Notes |
 |---|---|---|---|
-| **Steam (Windows)** | Tested | Tested | Tested builds: `26340721`, `26385295`, `26577676`, `26797085` (`writes_tested: true` in `agent/src/game.rs`); newer and unknown builds stay read-only until allowed (see below) |
+| **Steam (Windows)** | Tested | Tested | Tested builds: `26340721`, `26385295`, `26577676`, `26797085`, `27314995` (FM27 27.2.1) (`writes_tested: true` in `agent/src/game.rs`). On `27314995` one calendar session was written, read back and undone; it was not checked on FM's training screen or after advancing or reloading the save, and the BepInEx bridge was not tested on it. Other newer builds and unknown builds stay read-only until allowed (see below) |
 | **Game Pass / Xbox app (Windows)** | Tested | On (not live tested) | Live read verified. Writing on for `0.9.2409.0` and `0.9.2435.0` (locations from FMLibreEditor, not live tested by us); newer builds locked |
 | **Steam (macOS Apple Silicon)** | Tested | Tested | Verified on builds `26340721`, `26577676`, `26620374` (`26385295` and newer builds untested / read-only) |
 | **Steam (macOS Intel)** | Untested | Untested (read-only by default) | All Intel builds mark `writes_tested: false` |
 
 **Recognised but not tested** (up to FM27 27.2.1, 15 Dec 2026; locations from [FMLibreEditor](https://github.com/tozmoz/FMLibreEditor), neither reading nor writing tried by us, writing locked by default):
 
-- Steam Windows: `26620374`, `27154886`, `27314995`
+- Steam Windows: `26620374`, `27154886`
 - Game Pass / Xbox app: `0.9.2524.0`, `0.9.2562.0`, `0.9.2667.0`, `0.9.2701.0`
 - Epic Games (Windows): `27.1.0`
 - macOS Apple Silicon: `26797085`, `27154886`, `27314995`

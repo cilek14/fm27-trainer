@@ -64,11 +64,19 @@ tools/               fmf_unpack.py, jsb.py, research/ (fmq.py, offers.py, vision
 
 - **27.1.0–27.2.1 profilleri** (26 Ara 2026; 17 Kas – 15 Ara güncellemeleri): `BUILDS`'e FMLibreEditor
   `profiles/fm27/` olgularından 15 profil eklendi (Steam 26620374 Win + Mac Intel, 26797085 Mac, 27154886, 27314995;
-  Game Pass 0.9.2524.0/2562.0/2667.0/2701.0; Epic 27.1.0). Hepsi `writes_tested: false`, **canlı test edilmedi**
-  (okuma da). 27.2.x'te antrenman takviminin kendi düzeni ve köprünün bağlama kimlikleri ölçülmedi. FMLibreEditor'a
-  göre taşınan düzenlerden yalnızca finans corporate'i kullanıyoruz (`FIN_CORPORATE`); tactics list/current ve
+  Game Pass 0.9.2524.0/2562.0/2667.0/2701.0; Epic 27.1.0). Steam 27314995 Windows dışında hepsi
+  `writes_tested: false`, **canlı test edilmedi** (okuma da). Köprünün 27.2.x'teki bağlama kimlikleri ölçülmedi.
+  FMLibreEditor'a göre taşınan düzenlerden yalnızca finans corporate'i kullanıyoruz (`FIN_CORPORATE`); tactics list/current ve
   training manager'daki kulüp işaretçisi (Windows 0x98, Mac 0xC8) okunmuyor. Test:
-  `december_builds_are_known_but_not_write_tested`, `build_27314995_reads_from_profile_and_keeps_writes_locked`.
+  `december_builds_are_known_and_only_27314995_windows_is_write_tested`,
+  `untested_december_builds_read_from_profile_and_keep_writes_locked`.
+- **Steam 27314995 Windows (FM 27.2.1)** = `PE-6B1BD38E-188FF000` (**canlı test** 26 Ara 2026, Beşiktaş test
+  save'i, 8 Eylül 2028): `discover` `same: true`, kulüp ve tarih FM ekranıyla aynı; 102 hafta, hepsi 7 gün arayla
+  pazartesi, bilinmeyen kod yok; takvim bloğunda hafta listesi `+0x28` (yalnızca 27.2.1 Windows'ta ölçüldü).
+  İzinsiz `set_week` reddedildi; izinle 15 Eylül 2028 Cuma'nın 2. seansı 4 → 201, geri okumada tüm haftalarda
+  yalnızca o slot değişti, `undo` takvimi bayt bayt geri döndürdü. `writes_tested: true`. **Test edilmedi:**
+  değişikliğin FM antrenman ekranında görünmesi (başka ekran açıktı), oyun ilerleyince ya da kaydet/yükle sonrası
+  kalıcılık, 27.2.1'de BepInEx köprüsü (kurulu değil). Test: `build_27314995_windows_profile_is_write_tested`.
 - **Steam 26797085 Windows** = `PE-6AFF57A2-1849A000` (29 Kas 2026, Beşiktaş save'i, 12 Ağustos 2027): staff
   `0x587B900`, clubs `0x587BA70`, tarih `0x58268E0`. Salt okunur ölçüldü; `discover` staff/clubs'ı buldu ama tarihi
   bulamadı (staff−tarih `0x55020`, eski Windows build'lerinde `0x564A0`: ±0x400 penceresinin dışında). Tarih,

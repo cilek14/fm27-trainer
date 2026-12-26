@@ -59,8 +59,14 @@ simulated memory for tests), `rtti.rs` (Itanium and MSVC RTTI) and `game.rs` (la
   are untested.
 - Builds 27.1.0 to 27.2.1 (17 Nov – 15 Dec 2026): profiles for Steam 26620374 (Windows, Mac Intel), 26797085
   (Mac), 27154886 and 27314995 (all three), Game Pass 0.9.2524.0 / 2562.0 / 2667.0 / 2701.0 and Epic 27.1.0,
-  from FMLibreEditor. All `writes_tested: false`: not live-tested by this project. The training calendar's own
-  layout on 27.2.x has not been measured.
+  from FMLibreEditor. All but Steam 27314995 Windows are `writes_tested: false`: not live-tested by this project.
+- Steam 27314995 Windows (FM 27.2.1, `PE-6B1BD38E-188FF000`), live test on 26 Dec 2026 (Beşiktaş test save,
+  in-game 8 Sep 2028): `discover` gives `same: true`; club and date match FM's screen; 102 weeks, all Mondays
+  7 days apart, no unknown codes; the calendar block's week list is at `+0x28` (measured on 27.2.1 Windows only).
+  `set_week` was refused without permission; with it, the 2nd session of Fri 15 Sep 2028 went 4 → 201, a read-back
+  showed only that slot changed across all weeks, and `undo` restored the calendar byte for byte.
+  `writes_tested: true`. Not tested: seeing the change on FM's training screen, persistence as the game advances
+  or after save/reload, and the BepInEx bridge on 27.2.1 (not installed).
 - **Unknown build** (after a patch): `game::statics` looks the statics up itself (`discover`). In every measured
   build profile the clubs pair sits `0x170` after the staff pair, so it scans the image for two pointer-list pairs at
   that distance, where the second holds clubs (name readable) and the first holds a manager whose chain

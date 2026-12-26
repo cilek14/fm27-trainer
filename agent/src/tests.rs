@@ -580,6 +580,24 @@ fn build_26797085_profile_is_write_tested() {
     assert_eq!(p["statics"], "profile");
 }
 
+/// Steam 27314995 Windows (FM 27.2.1): yazma live test edildi (26 Ara 2026, set_week + undo);
+/// ping `known_build == true` vermeli, uygulamanın yazma kilidi bu build için açılır.
+#[test]
+fn build_27314995_windows_profile_is_write_tested() {
+    let id = "PE-6B1BD38E-188FF000";
+    let b = game::BUILDS.iter().find(|b| b.id == id).expect("profil yok");
+    assert!(b.writes_tested);
+    assert_eq!(b.clubs - b.staff, 0x170);
+    assert_eq!(game::BUILDS.iter().filter(|b| b.id == id).count(), 1);
+    let _g = reset(Abi::Msvc);
+    let base = 0x7FF6_0000_0000u64;
+    with(|s| s.images.push(Image { path: "game_plugin.dll".into(), id: Some(id.into()), start: base, end: base + 0x1000, segments: Vec::new() }));
+    let p = call(json!({"cmd": "ping"})).unwrap();
+    assert_eq!(p["known_build"], true);
+    assert_eq!(p["build_label"], "Steam 27314995 Windows");
+    assert_eq!(p["statics"], "profile");
+}
+
 /// Laadt een PE-bestand in het gesimuleerde geheugen op zijn ImageBase (zoals Windows het mapt).
 fn map_pe(file: &[u8]) -> u64 {
     let u16le = |o: usize| u16::from_le_bytes(file[o..o + 2].try_into().unwrap()) as usize;
@@ -1061,10 +1079,10 @@ fn november_builds_are_known() {
     }
 }
 
-/// 27.1–27.2 güncellemelerinin profilleri (FMLibreEditor, bizde canlı test edilmedi): build tanınır,
-/// yazma kilidi açık değildir.
+/// 27.1–27.2 güncellemelerinin profilleri (FMLibreEditor): build tanınır. Yalnızca Steam 27314995 Windows
+/// canlı test edildi; diğerlerinde yazma kilidi açık değildir.
 #[test]
-fn december_builds_are_known_but_not_write_tested() {
+fn december_builds_are_known_and_only_27314995_windows_is_write_tested() {
     let new: [(&str, &str, u64, u64); 15] = [
         ("PE-6AF5C68F-18878000", "Steam 26620374 Windows", 0x587B900, 0x58268E0),
         ("864625AF-9AA9-3254-8EC5-47E9D486132A", "Steam 26620374 macOS Intel", 0x5D533B0, 0x5D33710),
@@ -1085,18 +1103,19 @@ fn december_builds_are_known_but_not_write_tested() {
     for (id, label, staff, date) in new {
         let b = game::BUILDS.iter().find(|b| b.id == id).unwrap_or_else(|| panic!("profil yok: {label}"));
         assert_eq!((b.label, b.staff, b.clubs, b.current_date), (label, staff, staff + 0x170, date), "{label}");
-        assert!(!b.writes_tested, "{label}: canlı test edilmedi");
+        assert_eq!(b.writes_tested, id == "PE-6B1BD38E-188FF000", "{label}");
     }
     let ids: std::collections::HashSet<&str> = game::BUILDS.iter().map(|b| b.id).collect();
     assert_eq!(ids.len(), game::BUILDS.len(), "build id'leri tekil olmalı");
     assert!(game::BUILDS.iter().all(|b| b.clubs - b.staff == 0x170));
 }
 
-/// En yeni build (27.2.1): vaste plekken uit het profiel; `set_week` izin olmadan yazmaz, izinle yazar.
+/// Test edilmemiş December build'leri (Windows 27.2.0, macOS arm64 27.2.1): vaste plekken uit het profiel;
+/// `set_week` izin olmadan yazmaz, izinle yazar.
 #[test]
-fn build_27314995_reads_from_profile_and_keeps_writes_locked() {
+fn untested_december_builds_read_from_profile_and_keep_writes_locked() {
     for (abi, l, base, id, staff, date) in [
-        (Abi::Msvc, &game::WIN, 0x7FF6_0000_0000u64, "PE-6B1BD38E-188FF000", 0x58D9710u64, 0x5884560u64),
+        (Abi::Msvc, &game::WIN, 0x7FF6_0000_0000u64, "PE-6B132166-17FCC000", 0x58D8710u64, 0x5883560u64),
         (Abi::Itanium, &game::MAC, 0x1_2000_0000, "82818D44-7C55-3BFB-A26A-8A1DCE7805C9", 0x580F100, 0x57EDE40),
     ] {
         let _g = reset(abi);
