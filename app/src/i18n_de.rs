@@ -413,7 +413,7 @@ pub fn translate_static(en: &'static str) -> &'static str {
         "Untested FM build: changes allowed." => "Ungetesteter FM-Build: Änderungen erlaubt.",
         "Untested FM build: read and plan only; nothing is written until this is on." => "Ungetesteter FM-Build: nur lesen und planen; nichts wird geschrieben, bis dies eingeschaltet ist.",
         "Untested FM build" => "Ungetesteter FM-Build",
-        "This FM build is not in the list of measured builds: the app only reads and plans. Nothing is written to FM until you allow it in Settings → FM connection." => "Dieser FM-Build steht nicht in der Liste der gemessenen Builds: Die App liest und plant nur. Nichts wird in FM geschrieben, bis du es unter Einstellungen → FM-Verbindung erlaubst.",
+        "This FM build has not been tested with this app yet: it only reads and plans. Nothing is written to FM until you allow it in Settings → FM connection." => "Dieser FM-Build wurde mit dieser App noch nicht getestet: Die App liest und plant nur. Nichts wird in FM geschrieben, bis du es unter Einstellungen → FM-Verbindung erlaubst.",
         "Up to date" => "Aktuell",
         "Updates" => "Updates",
         "Version & Updates" => "Version & Updates",

@@ -55,8 +55,12 @@ simulated memory for tests), `rtti.rs` (Itanium and MSVC RTTI) and `game.rs` (la
   finance block changed: corporate facilities moved from `+0x8A9` to `+0x8AD` (Tottenham 20, Ajax 18; `+0x8A9` is 0
   for every club). `finance_looks_real` required 1–20 at `+0x8A9`, so every manager chain was rejected and the app
   did not connect; it now accepts either place. Balance, budgets and ticket price did not move. Live-tested on
-  the Mac on 17 Nov 2026 (reads match FM's screen; one training day with undo). Windows and the Intel half have no profile for this update (discovery, read-only)
-  and are untested.
+  the Mac on 17 Nov 2026 (reads match FM's screen; one training day with undo). Windows and the Intel half have FMLibreEditor profiles (below) and
+  are untested.
+- Builds 27.1.0 to 27.2.1 (17 Nov – 15 Dec 2026): profiles for Steam 26620374 (Windows, Mac Intel), 26797085
+  (Mac), 27154886 and 27314995 (all three), Game Pass 0.9.2524.0 / 2562.0 / 2667.0 / 2701.0 and Epic 27.1.0,
+  from FMLibreEditor. All `writes_tested: false`: not live-tested by this project. The training calendar's own
+  layout on 27.2.x has not been measured.
 - **Unknown build** (after a patch): `game::statics` looks the statics up itself (`discover`). In all 11 measured
   profiles the clubs pair sits `0x170` after the staff pair, so it scans the image for two pointer-list pairs at
   that distance, where the second holds clubs (name readable) and the first holds a manager whose chain

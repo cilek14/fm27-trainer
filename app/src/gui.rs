@@ -2435,9 +2435,9 @@ impl App {
                             t!("Niet-geteste FM-versie: aanpassen toegestaan.", "Untested FM build: changes allowed.")
                         } else {
                             t!(
-                                "Deze FM-versie staat niet in de lijst van gemeten versies: de app leest en plant alleen. Er wordt niets in FM geschreven tot je het toestaat in Instellingen → FM-verbinding.",
-                                "This FM build is not in the list of measured builds: the app only reads and plans. Nothing is written to FM until you allow it in Settings → FM connection.",
-                                "Bu FM sürümü ölçülmüş sürümler listesinde yok: uygulama yalnızca okur ve plan yapar. Ayarlar → FM bağlantısı'ndan izin verene kadar FM'ye hiçbir şey yazılmaz."
+                                "Deze FM-versie is nog niet met deze app getest: hij leest en plant alleen. Er wordt niets in FM geschreven tot je het toestaat in Instellingen → FM-verbinding.",
+                                "This FM build has not been tested with this app yet: it only reads and plans. Nothing is written to FM until you allow it in Settings → FM connection.",
+                                "Bu FM sürümü bu uygulamayla henüz test edilmedi: uygulama yalnızca okur ve plan yapar. Ayarlar → FM bağlantısı'ndan izin verene kadar FM'ye hiçbir şey yazılmaz."
                             )
                         });
                     }

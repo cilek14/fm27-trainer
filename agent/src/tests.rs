@@ -1061,6 +1061,65 @@ fn november_builds_are_known() {
     }
 }
 
+/// 27.1–27.2 güncellemelerinin profilleri (FMLibreEditor, bizde canlı test edilmedi): build tanınır,
+/// yazma kilidi açık değildir.
+#[test]
+fn december_builds_are_known_but_not_write_tested() {
+    let new: [(&str, &str, u64, u64); 15] = [
+        ("PE-6AF5C68F-18878000", "Steam 26620374 Windows", 0x587B900, 0x58268E0),
+        ("864625AF-9AA9-3254-8EC5-47E9D486132A", "Steam 26620374 macOS Intel", 0x5D533B0, 0x5D33710),
+        ("PE-6AF5C8C6-179AD000", "Game Pass 0.9.2524.0 Windows", 0x53FAED0, 0x539DD10),
+        ("PE-6AF5C793-18095000", "Epic 27.1.0 Windows", 0x587B900, 0x58268E0),
+        ("F53EAD40-BD51-307F-9BD8-BA24577BF2AF", "Steam 26797085 macOS arm64", 0x57B3000, 0x5791DC8),
+        ("D1D81C1A-44AD-3342-B6D4-B8DDF2EA6B61", "Steam 26797085 macOS Intel", 0x5D4D380, 0x5D2D6F0),
+        ("PE-6AFF583B-17624000", "Game Pass 0.9.2562.0 Windows", 0x53F8EF0, 0x539BD10),
+        ("PE-6B132166-17FCC000", "Steam 27154886 Windows", 0x58D8710, 0x5883560),
+        ("ACF6B30F-5992-3577-A193-257A78A01735", "Steam 27154886 macOS arm64", 0x580F100, 0x57EDE40),
+        ("523F319A-C8DA-3ECC-AD7F-BCCFAA17FE67", "Steam 27154886 macOS Intel", 0x5DBD4D0, 0x5D9D7C0),
+        ("PE-6B1323E5-17587000", "Game Pass 0.9.2667.0 Windows", 0x545ED40, 0x54019E0),
+        ("PE-6B1BD38E-188FF000", "Steam 27314995 Windows", 0x58D9710, 0x5884560),
+        ("82818D44-7C55-3BFB-A26A-8A1DCE7805C9", "Steam 27314995 macOS arm64", 0x580F100, 0x57EDE40),
+        ("0C3C149C-84F0-3E0D-92F7-773921574D79", "Steam 27314995 macOS Intel", 0x5DBD4D0, 0x5D9D7C0),
+        ("PE-6B1BD113-178F4000", "Game Pass 0.9.2701.0 Windows", 0x545ED40, 0x54019E0),
+    ];
+    for (id, label, staff, date) in new {
+        let b = game::BUILDS.iter().find(|b| b.id == id).unwrap_or_else(|| panic!("profil yok: {label}"));
+        assert_eq!((b.label, b.staff, b.clubs, b.current_date), (label, staff, staff + 0x170, date), "{label}");
+        assert!(!b.writes_tested, "{label}: canlı test edilmedi");
+    }
+    let ids: std::collections::HashSet<&str> = game::BUILDS.iter().map(|b| b.id).collect();
+    assert_eq!(ids.len(), game::BUILDS.len(), "build id'leri tekil olmalı");
+    assert!(game::BUILDS.iter().all(|b| b.clubs - b.staff == 0x170));
+}
+
+/// En yeni build (27.2.1): vaste plekken uit het profiel; `set_week` izin olmadan yazmaz, izinle yazar.
+#[test]
+fn build_27314995_reads_from_profile_and_keeps_writes_locked() {
+    for (abi, l, base, id, staff, date) in [
+        (Abi::Msvc, &game::WIN, 0x7FF6_0000_0000u64, "PE-6B1BD38E-188FF000", 0x58D9710u64, 0x5884560u64),
+        (Abi::Itanium, &game::MAC, 0x1_2000_0000, "82818D44-7C55-3BFB-A26A-8A1DCE7805C9", 0x580F100, 0x57EDE40),
+    ] {
+        let _g = reset(abi);
+        with(|s| s.images.push(Image { path: "/x/game_plugin.dll".into(), id: Some(id.into()), start: base, end: base + 0x1900_0000, segments: Vec::new() }));
+        let m = build_market(abi, l, base, staff, staff + 0x170, Some(date));
+        let ping = call(json!({"cmd": "ping"})).unwrap();
+        assert_eq!(ping["statics"], "profile", "{id}");
+        assert_eq!(ping["known_build"], false, "{id}");
+        assert_eq!(call(json!({"cmd": "game_date"})).unwrap(), json!({"year": 2027, "doy": 76}), "{id}");
+        let before = call(json!({"cmd": "training_weeks"})).unwrap();
+        let week = &before["weeks"][0];
+        let req = json!({"cmd": "set_week", "start": week["start"], "days": vec![[4u16, 5, 1]; 7]});
+        let err = call(req.clone()).unwrap_err();
+        assert!(err.contains("alleen lezen"), "{id}: {err}");
+        assert_eq!(call(json!({"cmd": "training_weeks"})).unwrap()["weeks"], before["weeks"], "{id}: takvim değişmemeli");
+        call(json!({"cmd": "allow_untested", "on": true})).unwrap();
+        assert!(call(req).unwrap()["days"].as_u64().unwrap() > 0, "{id}");
+        call(json!({"cmd": "undo"})).unwrap();
+        assert_eq!(call(json!({"cmd": "training_weeks"})).unwrap()["weeks"], before["weeks"], "{id}: undo");
+        run_market(&m);
+    }
+}
+
 // ---- Linux (Proton): /proc ayrıştırma ve yazma kilidi ------------------------------------------
 
 /// Proton altında fm.exe'nin /proc/<pid>/maps'i (kısaltılmış, gerçek biçim): boşluklu yollar,
