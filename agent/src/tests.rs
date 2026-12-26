@@ -1102,10 +1102,13 @@ fn build_27314995_reads_from_profile_and_keeps_writes_locked() {
         let _g = reset(abi);
         with(|s| s.images.push(Image { path: "/x/game_plugin.dll".into(), id: Some(id.into()), start: base, end: base + 0x1900_0000, segments: Vec::new() }));
         let m = build_market(abi, l, base, staff, staff + 0x170, Some(date));
+        // profildeki tarih takımınkinden (gün 76) farklı: hangisinin okunduğu görülsün
+        assert!(mem::sys::write_raw(base + date, &date_bytes(2027, 80)));
         let ping = call(json!({"cmd": "ping"})).unwrap();
         assert_eq!(ping["statics"], "profile", "{id}");
         assert_eq!(ping["known_build"], false, "{id}");
-        assert_eq!(call(json!({"cmd": "game_date"})).unwrap(), json!({"year": 2027, "doy": 76}), "{id}");
+        assert_eq!(call(json!({"cmd": "game_date"})).unwrap(), json!({"year": 2027, "doy": 80}), "{id}");
+        assert!(mem::sys::write_raw(base + date, &date_bytes(2027, 76)));
         let before = call(json!({"cmd": "training_weeks"})).unwrap();
         let week = &before["weeks"][0];
         let req = json!({"cmd": "set_week", "start": week["start"], "days": vec![[4u16, 5, 1]; 7]});

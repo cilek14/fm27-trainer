@@ -222,7 +222,7 @@ pub const BUILDS: &[Build] = &[
     Build { id: "PE-6B1BD113-178F4000", label: "Game Pass 0.9.2701.0 Windows", writes_tested: false, current_date: 0x54019E0, staff: 0x545ED40, clubs: 0x545EEB0 },
 ];
 
-/// In elke build die gemeten is (11 profielen, drie platforms) staat het paar van de clublijst
+/// In elk gemeten buildprofiel (alle platforms) staat het paar van de clublijst
 /// precies zo ver achter dat van de staflijst.
 const STAFF_TO_CLUBS: u64 = 0x170;
 
@@ -328,8 +328,9 @@ fn discover(img: &mem::Image) -> Option<Statics> {
 }
 
 /// De plek van de spel-datum in een build zonder profiel. De datum is een eigen variabele een
-/// stuk vóór de lijsten; de afstand tot de staflijst verschuift per patch hooguit een paar
-/// honderd bytes (Steam Windows: drie builds gelijk; Mac arm64 0x38; Game Pass 0x20). Gezocht
+/// stuk vóór de lijsten; de afstand tot de staflijst verschuift meestal per patch hooguit een paar
+/// honderd bytes (Mac arm64 0x38 tot 0x158), maar 27.1 verschoof hem 0x1480 (Steam Windows) en
+/// 0x14A0 (Game Pass): na zo'n sprong vindt de zoektocht de datum niet zonder nieuw profiel. Gezocht
 /// wordt dus rond de afstanden van de bekende builds van hetzelfde platform, en de waarde moet
 /// een datum zijn die past bij de datum van het team (rond de laatste wedstrijd: niet later, en
 /// hooguit een half jaar eerder). Niets gevonden: None, dan geldt de datum van het team.
@@ -481,12 +482,12 @@ pub(crate) fn writes_allowed() -> Result<(), String> {
     if !tested && !allow_untested() {
         if mem::untested_host() {
             return Err(format!(
-                "schrijven onder Linux/Proton is nog niet getest ({}): alleen lezen. Zet in Instellingen 'Aanpassen op niet-geteste FM-versie' aan om het toch te proberen. / Writing under Linux/Proton is not verified yet ({0}): read-only. Turn on 'Allow changes on an untested FM build' in Settings to try anyway.",
+                "schrijven onder Linux/Proton is nog niet getest ({}): alleen lezen. Zet in Instellingen → FM-verbinding 'Schrijven toestaan op niet-geteste FM-versie' aan om het toch te proberen. / Writing under Linux/Proton is not verified yet ({0}): read-only. Turn on 'Allow writes on untested FM build' in Settings → FM connection to try anyway.",
                 id.unwrap_or_else(|| "?".into())
             ));
         }
         return Err(format!(
-            "deze FM-versie ({}) is nog niet getest: alleen lezen. Zet in Instellingen 'Aanpassen op niet-geteste FM-versie' aan om het toch te proberen. / This FM build ({0}) is not verified yet: read-only. Turn on 'Allow changes on an untested FM build' in Settings to try anyway.",
+            "deze FM-versie ({}) is nog niet getest: alleen lezen. Zet in Instellingen → FM-verbinding 'Schrijven toestaan op niet-geteste FM-versie' aan om het toch te proberen. / This FM build ({0}) is not verified yet: read-only. Turn on 'Allow writes on untested FM build' in Settings → FM connection to try anyway.",
             id.unwrap_or_else(|| "?".into())
         ));
     }

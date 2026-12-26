@@ -61,8 +61,8 @@ simulated memory for tests), `rtti.rs` (Itanium and MSVC RTTI) and `game.rs` (la
   (Mac), 27154886 and 27314995 (all three), Game Pass 0.9.2524.0 / 2562.0 / 2667.0 / 2701.0 and Epic 27.1.0,
   from FMLibreEditor. All `writes_tested: false`: not live-tested by this project. The training calendar's own
   layout on 27.2.x has not been measured.
-- **Unknown build** (after a patch): `game::statics` looks the statics up itself (`discover`). In all 11 measured
-  profiles the clubs pair sits `0x170` after the staff pair, so it scans the image for two pointer-list pairs at
+- **Unknown build** (after a patch): `game::statics` looks the statics up itself (`discover`). In every measured
+  build profile the clubs pair sits `0x170` after the staff pair, so it scans the image for two pointer-list pairs at
   that distance, where the second holds clubs (name readable) and the first holds a manager whose chain
   (contract → team → club → finances) checks out and ends at a club of that list. The date is searched within
   `0x400` of the distances the known builds of the same platform have between date and staff list, and must fit the
