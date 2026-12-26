@@ -2244,8 +2244,13 @@ impl App {
             |ui| {
                 match tab {
                     PlanTab::Week if connected => {
-                        if theme::primary_button(ui, icon::LIGHTNING, t!("Zet training nu in FM", "Apply training now", "Planı FM'ye uygula"), can)
-                            .on_disabled_hover_text(t!("Bezig…", "Reading…", "Okunuyor…"))
+                        let tip = if individual::writes_locked(&self.live) {
+                            individual::writes_locked_text()
+                        } else {
+                            t!("Bezig…", "Reading…", "Okunuyor…")
+                        };
+                        if theme::primary_button(ui, icon::LIGHTNING, t!("Zet training nu in FM", "Apply training now", "Planı FM'ye uygula"), self.live.can_write())
+                            .on_disabled_hover_text(tip)
                             .clicked()
                         {
                             write_live = true;
@@ -2435,9 +2440,9 @@ impl App {
                             t!("Niet-geteste FM-versie: aanpassen toegestaan.", "Untested FM build: changes allowed.")
                         } else {
                             t!(
-                                "Deze FM-versie staat niet in de lijst van gemeten versies: de app leest en plant alleen. Er wordt niets in FM geschreven tot je het toestaat in Instellingen → FM-verbinding.",
-                                "This FM build is not in the list of measured builds: the app only reads and plans. Nothing is written to FM until you allow it in Settings → FM connection.",
-                                "Bu FM sürümü ölçülmüş sürümler listesinde yok: uygulama yalnızca okur ve plan yapar. Ayarlar → FM bağlantısı'ndan izin verene kadar FM'ye hiçbir şey yazılmaz."
+                                "Deze FM-versie is nog niet met deze app getest: hij leest en plant alleen. Er wordt niets in FM geschreven tot je het toestaat in Instellingen → FM-verbinding.",
+                                "This FM build has not been tested with this app yet: it only reads and plans. Nothing is written to FM until you allow it in Settings → FM connection.",
+                                "Bu FM sürümü bu uygulamayla henüz test edilmedi: uygulama yalnızca okur ve plan yapar. Ayarlar → FM bağlantısı'ndan izin verene kadar FM'ye hiçbir şey yazılmaz."
                             )
                         });
                     }
@@ -2759,13 +2764,13 @@ impl App {
                     {
                         self.live.read_fixtures(ctx);
                     }
-                    if theme::button(ui, icon::LIGHTNING, t!("Seizoen in FM zetten", "Apply season to FM", "Sezonu FM'ye uygula"), can)
+                    if theme::button(ui, icon::LIGHTNING, t!("Seizoen in FM zetten", "Apply season to FM", "Sezonu FM'ye uygula"), self.live.can_write())
                         .on_hover_text(t!(
                             "Plant en schrijft elke komende week met de echte wedstrijddagen uit FM.",
                             "Plans and writes every upcoming week using FM's real match days.",
                             "FM'deki gerçek maç günleriyle gelecek her haftayı planlar ve yazar."
                         ))
-                        .on_disabled_hover_text(busy)
+                        .on_disabled_hover_text(if individual::writes_locked(&self.live) { individual::writes_locked_text() } else { busy })
                         .clicked()
                     {
                         self.live.training(ctx, &self.eff, &self.settings.planner, true, false);
@@ -3724,16 +3729,16 @@ impl App {
                                 "Önce kaydı yedekleyin"
                             )),
                             Some(t!(
-                                "Op een FM-versie die de app niet kent (bijvoorbeeld na een FM-update) leest en plant hij alleen: er wordt niets in FM geschreven tot dit aan staat. Daarna wordt elke week pas geschreven na controle van de kalenderopbouw en de oude waarde van elke dag; mislukt een week, dan wordt die teruggezet en stopt het schrijven, eerder geschreven weken blijven staan. Blijft aan tot je het uitzet. Maak eerst een backup van je save.",
-                                "On an FM build the app does not know (after an FM update, for example) it only reads and plans: nothing is written to FM until this is on. Once on, each week is written only after checking the calendar structure and the old value of every day; a failed week is rolled back and writing stops there, weeks already written stay. Stays on until you turn it off. Back up your save first.",
-                                "Uygulamanın tanımadığı bir FM sürümünde (örneğin bir FM güncellemesinden sonra) yalnızca okuma ve planlama yapılır: bu seçenek açılana kadar FM'ye hiçbir şey yazılmaz. Açıkken her hafta, takvim yapısı ve her günün eski değeri doğrulandıktan sonra yazılır; başarısız olan hafta geri alınır ve yazma orada durur, önceki haftalar yazılı kalır. Siz kapatana kadar açık kalır. Önce kayıt yedeği alın."
+                                "Op een FM-versie die de app niet kent of die nog niet getest is (bijvoorbeeld na een FM-update) leest en plant hij alleen: er wordt niets in FM geschreven tot dit aan staat. Daarna wordt elke week pas geschreven na controle van de kalenderopbouw en de oude waarde van elke dag; mislukt een week, dan wordt die teruggezet en stopt het schrijven, eerder geschreven weken blijven staan. Blijft aan tot je het uitzet. Maak eerst een backup van je save.",
+                                "On an FM build the app does not know or has not tested yet (after an FM update, for example) it only reads and plans: nothing is written to FM until this is on. Once on, each week is written only after checking the calendar structure and the old value of every day; a failed week is rolled back and writing stops there, weeks already written stay. Stays on until you turn it off. Back up your save first.",
+                                "Uygulamanın tanımadığı ya da henüz test edilmemiş bir FM sürümünde (örneğin bir FM güncellemesinden sonra) yalnızca okuma ve planlama yapılır: bu seçenek açılana kadar FM'ye hiçbir şey yazılmaz. Açıkken her hafta, takvim yapısı ve her günün eski değeri doğrulandıktan sonra yazılır; başarısız olan hafta geri alınır ve yazma orada durur, önceki haftalar yazılı kalır. Siz kapatana kadar açık kalır. Önce kayıt yedeği alın."
                             )),
                             false,
                             |ui| {
                                 let mut on = app.settings.allow_untested;
                                 if theme::toggle(ui, &mut on).changed() {
                                     app.settings.allow_untested = on;
-                                    app.live.allow_untested = on;
+                                    app.live.set_allow_untested(on);
                                     *dirty = true;
                                     if app.live.connected {
                                         app.live.refresh(ui.ctx(), "", None);
@@ -4224,7 +4229,7 @@ impl eframe::App for App {
             self.start_analysis(ctx, None);
         }
         self.bridge_tick();
-        self.live.allow_untested = self.settings.allow_untested;
+        self.live.set_allow_untested(self.settings.allow_untested);
         self.live.choice = (self.settings.manager_club, self.active_team_slot());
         self.individual.first_team_profile = self.settings.intensity_profile;
         self.individual.youth_profile = self.settings.youth_intensity_profile;

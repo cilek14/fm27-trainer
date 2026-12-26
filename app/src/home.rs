@@ -334,7 +334,8 @@ pub fn render(
         .map(|w| w.start)
         .unwrap_or_else(|| planner::monday_of(game_or_local_today(live)));
     let busy = live.busy();
-    let can_apply = live.connected && !busy;
+    let locked = live.connected && individual::writes_locked(live);
+    let can_apply = live.can_write();
 
     // takvim FM'den okundu mu: değilse tarih aralığı yerine durum (bilgisayarın tarihi FM'nin haftası değil)
     let week_read = week.as_ref().is_some_and(|w| w.is_live);
@@ -359,11 +360,15 @@ pub fn render(
                     t!("Plan in FM zetten", "Apply plan to FM", "Planı FM'ye uygula"),
                     can_apply,
                 )
-                .on_disabled_hover_text(t!(
-                    "Verbind met FM27 om het plan toe te passen",
-                    "Connect to FM27 to apply this plan",
-                    "Planı uygulamak için FM27'ye bağlanın"
-                ))
+                .on_disabled_hover_text(if locked {
+                    individual::writes_locked_text()
+                } else {
+                    t!(
+                        "Verbind met FM27 om het plan toe te passen",
+                        "Connect to FM27 to apply this plan",
+                        "Planı uygulamak için FM27'ye bağlanın"
+                    )
+                })
                 .clicked()
                 {
                     actions.apply_plan = true;
@@ -437,13 +442,26 @@ pub fn render(
         });
     }
 
+    // ipucu gözden kaçar: kilit (ve nereden açılacağı) görünür yazsın
+    if locked {
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(theme::ic(icon::WARNING).color(theme::WARNING));
+            ui.label(RichText::new(individual::writes_locked_text()).size(12.0).color(theme::WARNING));
+        });
+    }
+
     ui.add_space(10.0);
     let (sep_rect, _) = ui.allocate_exact_size(vec2(ui.available_width().max(20.0), 1.0), egui::Sense::hover());
     ui.painter().hline(sep_rect.x_range(), sep_rect.center().y, Stroke::new(1.0_f32, theme::BORDER));
     ui.add_space(14.0);
 
-    if !status_msg.is_empty() {
-        let (c, ic) = if status_error { (theme::DANGER, icon::WARNING) } else { (theme::INFO, icon::CHECK_CIRCLE) };
+    let train_msg = live.write_error().unwrap_or("");
+    for (msg, error) in [(status_msg, status_error), (train_msg, true)] {
+        if msg.is_empty() {
+            continue;
+        }
+        let (c, ic) = if error { (theme::DANGER, icon::WARNING) } else { (theme::INFO, icon::CHECK_CIRCLE) };
         Frame::new()
             .fill(theme::tint(c, 0.12))
             .stroke(Stroke::new(1.0_f32, theme::tint(c, 0.4)))
@@ -453,7 +471,7 @@ pub fn render(
                 ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
                     ui.label(theme::ic(ic).color(c));
-                    ui.label(RichText::new(status_msg).color(theme::TEXT));
+                    ui.label(RichText::new(msg).color(theme::TEXT));
                 });
             });
         ui.add_space(12.0);

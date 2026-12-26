@@ -185,12 +185,12 @@ pub const BUILDS: &[Build] = &[
     // adressen. FMLibreEditor had nog geen profiel. Live getest: lezen (club, selectie, kalender, teams,
     // clubs, tactisch begrip, tactiek; datum en budgetten gelijk aan FM's scherm), budget, moraal en één
     // trainingsdag elk met undo en exact terug; verkopen en tactisch begrip als droge controle.
-    // Windows en de Intel-helft van deze update: geen profiel, die zoekt de app zelf op (alleen lezen).
+    // Windows en de Intel-helft van deze update: profielen uit FMLibreEditor, onderaan de lijst.
     Build { id: "869F5F90-FD89-3606-8AE4-2B4A7F02F324", label: "Steam 26620374 macOS arm64", writes_tested: true, current_date: 0x5781DC8, staff: 0x57A3010, clubs: 0x57A3180 },
     // ---- Steam 26797085 Windows (fork, 29 nov 2026) ----
     // Salt okunur ölçüldü (Beşiktaş save'i, 12 Ağustos 2027): `discover` staff/clubs'ı iki kez aynı buldu
-    // (clubs = staff + 0x170). Tarih `discover`'ın penceresinin dışında (staff−date 0x55020, bilinen
-    // Windows build'lerinde 0x564A0); staff'ın önündeki 512 KiB'ta tarih benzeri tek değer buydu ve FM'nin
+    // (clubs = staff + 0x170). Tarih `discover`'ın o sıradaki penceresinin dışındaydı (staff−date 0x55020, o
+    // gün bilinen Windows build'lerinde 0x564A0); staff'ın önündeki 512 KiB'ta tarih benzeri tek değer buydu ve FM'nin
     // ekranındaki tarihle aynı. Yazma live test edildi (29 nov 2026, aynı save): set_week ile 13 Ağustos 2027'nin
     // 2. seansı 6 → 201, FM takviminde görüldü, undo ile hafta birebir geri döndü.
     Build { id: "PE-6AFF57A2-1849A000", label: "Steam 26797085 Windows", writes_tested: true, current_date: 0x58268E0, staff: 0x587B900, clubs: 0x587BA70 },
@@ -198,9 +198,35 @@ pub const BUILDS: &[Build] = &[
     Build { id: "0981AB31-AC3B-3D93-944F-47FE4B59CD9E", label: "Steam 26340721 macOS Intel", writes_tested: false, current_date: 0x5C69700, staff: 0x5C89210, clubs: 0x5C89380 },
     Build { id: "94CDDC80-8474-327A-85E0-E4FF95DC6893", label: "Steam 26385295 macOS Intel", writes_tested: false, current_date: 0x5CE3700, staff: 0x5D03230, clubs: 0x5D033A0 },
     Build { id: "DD0EE157-4C9C-31A7-81DD-0D1122E62FC7", label: "Steam 26577676 macOS Intel", writes_tested: false, current_date: 0x5CE3700, staff: 0x5D03230, clubs: 0x5D033A0 },
+    // ---- 27.1.0 (17 Kas 2026), 27.1.1 (24 Kas), 27.2.0 (9 Ara), 27.2.1 (15 Ara 2026) ----
+    // Sabit yerler FMLibreEditor'ın profiles/fm27/ ölçümlerinden. Yalnızca Steam 27314995 Windows bu projede
+    // canlı test edildi; diğerleri `writes_tested: false`, kullanıcı `allow_untested` açana kadar yazma kilitli.
+    // 17 Kasım güncellemesinin kalan profilleri
+    Build { id: "PE-6AF5C68F-18878000", label: "Steam 26620374 Windows", writes_tested: false, current_date: 0x58268E0, staff: 0x587B900, clubs: 0x587BA70 },
+    Build { id: "864625AF-9AA9-3254-8EC5-47E9D486132A", label: "Steam 26620374 macOS Intel", writes_tested: false, current_date: 0x5D33710, staff: 0x5D533B0, clubs: 0x5D53520 },
+    Build { id: "PE-6AF5C8C6-179AD000", label: "Game Pass 0.9.2524.0 Windows", writes_tested: false, current_date: 0x539DD10, staff: 0x53FAED0, clubs: 0x53FB040 },
+    Build { id: "PE-6AF5C793-18095000", label: "Epic 27.1.0 Windows", writes_tested: false, current_date: 0x58268E0, staff: 0x587B900, clubs: 0x587BA70 },
+    // 24 Kasım: 27.1.1
+    Build { id: "F53EAD40-BD51-307F-9BD8-BA24577BF2AF", label: "Steam 26797085 macOS arm64", writes_tested: false, current_date: 0x5791DC8, staff: 0x57B3000, clubs: 0x57B3170 },
+    Build { id: "D1D81C1A-44AD-3342-B6D4-B8DDF2EA6B61", label: "Steam 26797085 macOS Intel", writes_tested: false, current_date: 0x5D2D6F0, staff: 0x5D4D380, clubs: 0x5D4D4F0 },
+    Build { id: "PE-6AFF583B-17624000", label: "Game Pass 0.9.2562.0 Windows", writes_tested: false, current_date: 0x539BD10, staff: 0x53F8EF0, clubs: 0x53F9060 },
+    // 9 Aralık: 27.2.0
+    Build { id: "PE-6B132166-17FCC000", label: "Steam 27154886 Windows", writes_tested: false, current_date: 0x5883560, staff: 0x58D8710, clubs: 0x58D8880 },
+    Build { id: "ACF6B30F-5992-3577-A193-257A78A01735", label: "Steam 27154886 macOS arm64", writes_tested: false, current_date: 0x57EDE40, staff: 0x580F100, clubs: 0x580F270 },
+    Build { id: "523F319A-C8DA-3ECC-AD7F-BCCFAA17FE67", label: "Steam 27154886 macOS Intel", writes_tested: false, current_date: 0x5D9D7C0, staff: 0x5DBD4D0, clubs: 0x5DBD640 },
+    Build { id: "PE-6B1323E5-17587000", label: "Game Pass 0.9.2667.0 Windows", writes_tested: false, current_date: 0x54019E0, staff: 0x545ED40, clubs: 0x545EEB0 },
+    // 15 Aralık: 27.2.1
+    // Canlı test (26 Ara 2026, Beşiktaş test save'i, 8 Eylül 2028): discover same:true, kulüp ve tarih FM
+    // ekranıyla aynı, 102 hafta okundu; 15 Eylül 2028'in 2. seansı 4 → 201, geri okumada yalnızca o slot
+    // değişti, undo takvimi bayt bayt geri döndürdü. Test edilmedi: FM antrenman ekranında görünmesi, oyun
+    // ilerleyince ya da kaydet/yükle sonrası kalıcılık, 27.2.1'de BepInEx köprüsü (kurulu değildi).
+    Build { id: "PE-6B1BD38E-188FF000", label: "Steam 27314995 Windows", writes_tested: true, current_date: 0x5884560, staff: 0x58D9710, clubs: 0x58D9880 },
+    Build { id: "82818D44-7C55-3BFB-A26A-8A1DCE7805C9", label: "Steam 27314995 macOS arm64", writes_tested: false, current_date: 0x57EDE40, staff: 0x580F100, clubs: 0x580F270 },
+    Build { id: "0C3C149C-84F0-3E0D-92F7-773921574D79", label: "Steam 27314995 macOS Intel", writes_tested: false, current_date: 0x5D9D7C0, staff: 0x5DBD4D0, clubs: 0x5DBD640 },
+    Build { id: "PE-6B1BD113-178F4000", label: "Game Pass 0.9.2701.0 Windows", writes_tested: false, current_date: 0x54019E0, staff: 0x545ED40, clubs: 0x545EEB0 },
 ];
 
-/// In elke build die gemeten is (11 profielen, drie platforms) staat het paar van de clublijst
+/// In elk gemeten buildprofiel (alle platforms) staat het paar van de clublijst
 /// precies zo ver achter dat van de staflijst.
 const STAFF_TO_CLUBS: u64 = 0x170;
 
@@ -306,8 +332,9 @@ fn discover(img: &mem::Image) -> Option<Statics> {
 }
 
 /// De plek van de spel-datum in een build zonder profiel. De datum is een eigen variabele een
-/// stuk vóór de lijsten; de afstand tot de staflijst verschuift per patch hooguit een paar
-/// honderd bytes (Steam Windows: drie builds gelijk; Mac arm64 0x38; Game Pass 0x20). Gezocht
+/// stuk vóór de lijsten; de afstand tot de staflijst verschuift meestal per patch hooguit een paar
+/// honderd bytes (Mac arm64 0x38 tot 0x158), maar 27.1 verschoof hem 0x1480 (Steam Windows) en
+/// 0x14A0 (Game Pass): na zo'n sprong vindt de zoektocht de datum niet zonder nieuw profiel. Gezocht
 /// wordt dus rond de afstanden van de bekende builds van hetzelfde platform, en de waarde moet
 /// een datum zijn die past bij de datum van het team (rond de laatste wedstrijd: niet later, en
 /// hooguit een half jaar eerder). Niets gevonden: None, dan geldt de datum van het team.
@@ -459,12 +486,12 @@ pub(crate) fn writes_allowed() -> Result<(), String> {
     if !tested && !allow_untested() {
         if mem::untested_host() {
             return Err(format!(
-                "schrijven onder Linux/Proton is nog niet getest ({}): alleen lezen. Zet in Instellingen 'Aanpassen op niet-geteste FM-versie' aan om het toch te proberen. / Writing under Linux/Proton is not verified yet ({0}): read-only. Turn on 'Allow changes on an untested FM build' in Settings to try anyway.",
+                "schrijven onder Linux/Proton is nog niet getest ({}): alleen lezen. Zet in Instellingen → FM-verbinding 'Schrijven toestaan op niet-geteste FM-versie' aan om het toch te proberen. / Writing under Linux/Proton is not verified yet ({0}): read-only. Turn on 'Allow writes on untested FM build' in Settings → FM connection to try anyway.",
                 id.unwrap_or_else(|| "?".into())
             ));
         }
         return Err(format!(
-            "deze FM-versie ({}) is nog niet getest: alleen lezen. Zet in Instellingen 'Aanpassen op niet-geteste FM-versie' aan om het toch te proberen. / This FM build ({0}) is not verified yet: read-only. Turn on 'Allow changes on an untested FM build' in Settings to try anyway.",
+            "deze FM-versie ({}) is nog niet getest: alleen lezen. Zet in Instellingen → FM-verbinding 'Schrijven toestaan op niet-geteste FM-versie' aan om het toch te proberen. / This FM build ({0}) is not verified yet: read-only. Turn on 'Allow writes on untested FM build' in Settings → FM connection to try anyway.",
             id.unwrap_or_else(|| "?".into())
         ));
     }

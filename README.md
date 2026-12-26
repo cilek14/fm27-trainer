@@ -117,12 +117,20 @@ One exception, off by default: the optional **Also write to semi-pro off days ("
 
 | Store / Platform | Read data | Write training plan | Notes |
 |---|---|---|---|
-| **Steam (Windows)** | Tested | Tested | Tested builds: `26340721`, `26385295`, `26577676`, `26797085` (`writes_tested: true` in `agent/src/game.rs`); unknown builds stay read-only until allowed |
-| **Game Pass / Xbox app (Windows)** | Tested | On (not live tested) | Live read verified. Writing on (locations from FMLibreEditor, not live tested by us) |
-| **Steam (macOS Apple Silicon)** | Tested | Tested | Verified on builds `26340721`, `26577676`, `26620374` (`26385295` untested / read-only) |
+| **Steam (Windows)** | Tested | Tested | Tested builds: `26340721`, `26385295`, `26577676`, `26797085`, `27314995` (FM27 27.2.1) (`writes_tested: true` in `agent/src/game.rs`). On `27314995` one calendar session was written, read back and undone; it was not checked on FM's training screen or after advancing or reloading the save, and the BepInEx bridge was not tested on it. Other newer builds and unknown builds stay read-only until allowed (see below) |
+| **Game Pass / Xbox app (Windows)** | Tested | On (not live tested) | Live read verified. Writing on for `0.9.2409.0` and `0.9.2435.0` (locations from FMLibreEditor, not live tested by us); newer builds locked |
+| **Steam (macOS Apple Silicon)** | Tested | Tested | Verified on builds `26340721`, `26577676`, `26620374` (`26385295` and newer builds untested / read-only) |
 | **Steam (macOS Intel)** | Untested | Untested (read-only by default) | All Intel builds mark `writes_tested: false` |
 
-When Football Manager receives a patch, the build is no longer in the list of measured builds. On such an untested FM version the app can still read your data and produce a plan, but nothing is written to FM: calendar writing, auto-keep and individual intensity stay off (the Calendar page shows *Untested FM build*) until you turn on **`Allow writes on untested FM build`** under **`Settings → FM connection`** (it stays on until you turn it off; back up your save first). Once on, the app writes only after checking the calendar structure and the old value of every day it changes. The calendar is written week by week: a failed week is rolled back and writing stops there; weeks already written stay.
+**Recognised but not tested** (up to FM27 27.2.1, 15 Dec 2026; locations from [FMLibreEditor](https://github.com/tozmoz/FMLibreEditor), neither reading nor writing tried by us, writing locked by default):
+
+- Steam Windows: `26620374`, `27154886`
+- Game Pass / Xbox app: `0.9.2524.0`, `0.9.2562.0`, `0.9.2667.0`, `0.9.2701.0`
+- Epic Games (Windows): `27.1.0`
+- macOS Apple Silicon: `26797085`, `27154886`, `27314995`
+- macOS Intel: `26620374`, `26797085`, `27154886`, `27314995`
+
+On any FM version that has not been tested (recognised as above, or unknown after a new patch) the app can still read your data and produce a plan, but nothing is written to FM: calendar writing, auto-keep and individual intensity stay off (the Calendar page shows *Untested FM build*) until you turn on **`Allow writes on untested FM build`** under **`Settings → FM connection`** (it stays on until you turn it off; back up your save first). Once on, the app writes only after checking the calendar structure and the old value of every day it changes. The calendar is written week by week: a failed week is rolled back and writing stops there; weeks already written stay.
 
 ---
 
@@ -191,7 +199,7 @@ Versatile squad players covering secondary positions shouldn't be pushed into tr
 <details>
 <summary><strong>What happens when FM27 gets a game update?</strong></summary>
 
-A new FM build is not in the list of measured builds, so the app treats it as untested: it still reads your data and plans, but writes nothing to FM (calendar, auto-keep, individual intensity) until you turn on **Allow writes on untested FM build** in **Settings → FM connection**. This lock applies to every unknown build, not only when a check fails. With the setting on, every write is still validated first.
+A new FM build has not been tested, so the app treats it as untested: it still reads your data and plans, but writes nothing to FM (calendar, auto-keep, individual intensity) until you turn on **Allow writes on untested FM build** in **Settings → FM connection**. This lock applies to every untested build, recognised or not, not only when a check fails. With the setting on, every write is still validated first.
 
 </details>
 

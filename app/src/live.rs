@@ -188,6 +188,8 @@ pub struct LiveState {
     pub status_error: bool,
     pub train_status: String,
     pub train_error: bool,
+    /// `train_error` bir yazma işinden mi (arka plandaki okuma hatası değil).
+    train_error_write: bool,
     /// Elle yazmadan sonra kalıcı not (Ana ekran / Takvim): FM'nin açık antrenman ekranı yenilenmez; pazar günü
     /// otomatik takip kapalıysa FM o gece yazılanın üzerine yazar (`train_note_warn`). Oyun günü değişince silinir.
     pub train_note: String,
@@ -303,6 +305,7 @@ impl Default for LiveState {
             status_error: false,
             train_status: String::new(),
             train_error: false,
+            train_error_write: false,
             train_note: String::new(),
             train_note_warn: false,
             allow_untested: false,
@@ -371,6 +374,32 @@ fn short_result(v: &Value) -> String {
 }
 
 impl LiveState {
+    /// Kullanıcının elle yazma düğmeleri: bağlı, boşta ve yazma kilidi yok.
+    pub fn can_write(&self) -> bool {
+        self.connected && !self.busy() && !crate::individual::writes_locked(self)
+    }
+
+    /// Son yazma işinin hatası (Ana ekran gösterir).
+    pub fn write_error(&self) -> Option<&str> {
+        (self.train_error && self.train_error_write).then_some(self.train_status.as_str())
+    }
+
+    /// "Test edilmemiş sürümde yazma" ayarı. Açılınca kilitliyken kalmış yazma hatası silinir.
+    pub fn set_allow_untested(&mut self, on: bool) {
+        if on && !self.allow_untested {
+            self.clear_train_error();
+        }
+        self.allow_untested = on;
+    }
+
+    /// Eski yazma hatasını siler; metni de gider, yoksa başarı bildirimi sanılır.
+    fn clear_train_error(&mut self) {
+        if self.train_error {
+            self.train_error = false;
+            self.train_status.clear();
+        }
+    }
+
     /// Yarın başlayan hafta (FM'nin pazar yeniden kurulumu) düzenlenebilir mi: dinlenme haftası değil ve
     /// en az bir gün düzenlenebilir. Takvim bilinmiyorsa hayır.
     fn next_week_open(&self) -> bool {
@@ -695,6 +724,8 @@ impl LiveState {
         // otomatik koruma (yazan): FM'nin 301→300'ü yalnızca uygulamanın yazdığı yerde kabul, ısrarla
         // değiştirilen günlere dokunma; hızlı modda arada yalnızca takvim özeti karşılaştırılır.
         // Elle yazma ve salt okuma: eskisi gibi.
+        // yenileme sürerken değişen ayar agent'a geç ulaşabilir: her yazma işi ayarı yeniden gönderir
+        let allow = allow_request(write, self.allow_untested);
         let keep = if auto && write {
             let full_due = self.last_full_auto.is_none_or(|t| t.elapsed() >= FULL_AUTO_EVERY);
             live_training::AutoKeep {
@@ -711,6 +742,9 @@ impl LiveState {
             let pid = agent::request(json!({"cmd": "ping"})).ok().and_then(|p| p.get("pid").and_then(|v| v.as_u64()));
             let need_select = need_select || pid.is_none() || pid != known_pid;
             let selected = !need_select || select(choice).is_ok();
+            if let Some(req) = allow {
+                let _ = agent::request(req);
+            }
             let r = live_training::run(&eff, &settings, write, &skip, &keep).map_err(|e| format!("{e:#}"));
             let _ = tx.send(TrainResult { write, auto, choice, selected, pid, result: r });
             ctx2.request_repaint();
@@ -800,6 +834,7 @@ impl LiveState {
                     }
                     Ok(o) => {
                         if auto && wrote {
+                            self.clear_train_error();
                             self.last_full_auto = Some(Instant::now());
                             // yazıldıysa takvim değişti: sonraki çalışma da tam olsun
                             self.keep.calendar_hash = (o.written_days == 0).then_some(o.calendar_hash);
@@ -892,6 +927,7 @@ impl LiveState {
                     Err(e) => {
                         self.train_status = e;
                         self.train_error = true;
+                        self.train_error_write = wrote;
                     }
                 }
             }
@@ -938,9 +974,80 @@ impl LiveState {
     }
 }
 
+/// Yazma işinin agent'a önce göndereceği ayar (kullanıcının seçtiği değer); okuma işinde yok.
+fn allow_request(write: bool, allow: bool) -> Option<Value> {
+    write.then(|| json!({"cmd": "allow_untested", "on": allow}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locked_build_cannot_write_until_the_user_allows_it() {
+        let mut live = LiveState { connected: true, untested_build: true, ..Default::default() };
+        assert!(!live.can_write());
+        live.set_allow_untested(true);
+        assert!(live.can_write());
+        live.set_allow_untested(false);
+        assert!(!live.can_write());
+        live.untested_build = false;
+        assert!(live.can_write());
+        live.connected = false;
+        assert!(!live.can_write());
+    }
+
+    #[test]
+    fn stale_write_error_is_cleared_when_writing_gets_allowed() {
+        let mut live = LiveState { train_status: "alleen lezen".into(), train_error: true, ..Default::default() };
+        live.set_allow_untested(false);
+        assert!(live.train_error);
+        live.set_allow_untested(true);
+        // metin de gitmeli: yoksa başarı bildirimi olarak gösterilir
+        assert!(!live.train_error && live.train_status.is_empty());
+        // zaten açıkken her karede çağrılır: sonraki hata kalır
+        live.train_status = "x".into();
+        live.train_error = true;
+        live.set_allow_untested(true);
+        assert!(live.train_error);
+    }
+
+    #[test]
+    fn successful_auto_write_clears_a_stale_write_error() {
+        for (auto, write, cleared) in [(true, true, true), (true, false, false)] {
+            let (tx, rx) = mpsc::channel();
+            let mut live = LiveState { train_status: "alleen lezen".into(), train_error: true, ..Default::default() };
+            live.train_rx = Some(rx);
+            // tick'in geri kalanı agent'a iş göndermesin
+            live.last_poll = Some(Instant::now());
+            live.last_overview = Some(Instant::now());
+            tx.send(TrainResult { write, auto, choice: live.choice, selected: true, pid: Some(1), result: Ok(Outcome::default()) }).unwrap();
+            live.tick(&egui::Context::default(), &Effectiveness::default(), &PlannerSettings::default(), false);
+            assert_eq!(!live.train_error, cleared);
+            assert_eq!(live.train_status.is_empty(), cleared);
+        }
+    }
+
+    #[test]
+    fn only_write_failures_count_as_a_write_error() {
+        for write in [true, false] {
+            let (tx, rx) = mpsc::channel();
+            let mut live = LiveState { train_rx: Some(rx), ..Default::default() };
+            live.last_poll = Some(Instant::now());
+            live.last_overview = Some(Instant::now());
+            tx.send(TrainResult { write, auto: true, choice: live.choice, selected: true, pid: Some(1), result: Err("x".into()) }).unwrap();
+            live.tick(&egui::Context::default(), &Effectiveness::default(), &PlannerSettings::default(), false);
+            assert!(live.train_error);
+            assert_eq!(live.write_error(), write.then_some("x"));
+        }
+    }
+
+    #[test]
+    fn every_write_job_resends_the_users_untested_setting() {
+        assert_eq!(allow_request(true, false), Some(json!({"cmd": "allow_untested", "on": false})));
+        assert_eq!(allow_request(true, true), Some(json!({"cmd": "allow_untested", "on": true})));
+        assert_eq!(allow_request(false, true), None);
+    }
 
     #[test]
     fn sunday_rebuild_warning_only_for_rebuilt_weeks_without_auto_keep() {

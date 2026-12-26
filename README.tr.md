@@ -117,12 +117,20 @@ Tek istisna, varsayılan olarak kapalı: isteğe bağlı **Yarı profesyonel izi
 
 | Platform / Mağaza | Veri okuma | Antrenman yazma | Notlar |
 |---|---|---|---|
-| **Steam (Windows)** | Test edildi | Test edildi | Test edilen sürümler: `26340721`, `26385295`, `26577676`, `26797085` (`agent/src/game.rs`, `writes_tested: true`); bilinmeyen sürümler izin verilene kadar salt-okunur |
-| **Game Pass / Xbox uygulaması (Windows)** | Test edildi | Açık (canlı test edilmedi) | Okuma doğrulandı. Yazma açık (konumlar FMLibreEditor'dan, bizim tarafımızdan canlı test edilmedi) |
-| **Steam (macOS Apple Silicon)** | Test edildi | Test edildi | `26340721`, `26577676`, `26620374` sürümlerinde doğrulandı (`26385295` salt-okunur) |
+| **Steam (Windows)** | Test edildi | Test edildi | Test edilen sürümler: `26340721`, `26385295`, `26577676`, `26797085`, `27314995` (FM27 27.2.1) (`agent/src/game.rs`, `writes_tested: true`). `27314995`'te takvime tek seans yazıldı, geri okundu ve geri alındı; FM'nin antrenman ekranında ve oyun ilerledikten ya da kayıt yeniden yüklendikten sonra kontrol edilmedi; BepInEx köprüsü de bu sürümde test edilmedi. Diğer yeni sürümler ve bilinmeyen sürümler izin verilene kadar salt-okunur (aşağıya bakın) |
+| **Game Pass / Xbox uygulaması (Windows)** | Test edildi | Açık (canlı test edilmedi) | Okuma doğrulandı. `0.9.2409.0` ve `0.9.2435.0`'da yazma açık (konumlar FMLibreEditor'dan, bizim tarafımızdan canlı test edilmedi); daha yeni sürümlerde kilitli |
+| **Steam (macOS Apple Silicon)** | Test edildi | Test edildi | `26340721`, `26577676`, `26620374` sürümlerinde doğrulandı (`26385295` ve daha yeni sürümler test edilmedi / salt-okunur) |
 | **Steam (macOS Intel)** | Test edilmedi | Test edilmedi (varsayılan salt-okunur) | Tüm Intel sürümleri `writes_tested: false` olarak işaretlidir |
 
-FM27 yeni bir yama aldığında sürüm ölçülmüş sürümler listesinden çıkar. Test edilmemiş böyle bir FM sürümünde uygulama verileri okur ve plan üretir, ancak FM'ye hiçbir şey yazmaz: takvim yazma, otomatik koruma ve bireysel yoğunluk, **`Ayarlar → FM bağlantısı`** altındaki **`Test edilmemiş FM sürümünde yazmaya izin ver`** seçeneğini açana kadar kapalı kalır (Takvim sayfasında *Test edilmemiş FM sürümü* görünür; seçenek siz kapatana kadar açık kalır, önce kayıt yedeği alın). Açıkken uygulama, takvim yapısını ve değiştirdiği her günün eski değerini doğruladıktan sonra yazar. Takvim hafta hafta yazılır: başarısız olan hafta geri alınır ve yazma orada durur, önceki haftalar yazılı kalır.
+**Tanınan ama test edilmemiş sürümler** (FM27 27.2.1'e, 15 Aralık 2026'ya kadar; konumlar [FMLibreEditor](https://github.com/tozmoz/FMLibreEditor)'dan, okuma da yazma da bizim tarafımızdan denenmedi, yazma varsayılan olarak kilitli):
+
+- Steam Windows: `26620374`, `27154886`
+- Game Pass / Xbox uygulaması: `0.9.2524.0`, `0.9.2562.0`, `0.9.2667.0`, `0.9.2701.0`
+- Epic Games (Windows): `27.1.0`
+- macOS Apple Silicon: `26797085`, `27154886`, `27314995`
+- macOS Intel: `26620374`, `26797085`, `27154886`, `27314995`
+
+Test edilmemiş bir FM sürümünde (yukarıdaki gibi tanınan ya da yeni bir yamadan sonra tanınmayan) uygulama verileri okur ve plan üretir, ancak FM'ye hiçbir şey yazmaz: takvim yazma, otomatik koruma ve bireysel yoğunluk, **`Ayarlar → FM bağlantısı`** altındaki **`Test edilmemiş FM sürümünde yazmaya izin ver`** seçeneğini açana kadar kapalı kalır (Takvim sayfasında *Test edilmemiş FM sürümü* görünür; seçenek siz kapatana kadar açık kalır, önce kayıt yedeği alın). Açıkken uygulama, takvim yapısını ve değiştirdiği her günün eski değerini doğruladıktan sonra yazar. Takvim hafta hafta yazılır: başarısız olan hafta geri alınır ve yazma orada durur, önceki haftalar yazılı kalır.
 
 ---
 
@@ -191,7 +199,7 @@ Asıl mevkisi dışında rotasyonda kullanılan çok yönlü oyuncular, kendi ö
 <details>
 <summary><strong>FM27'ye güncelleme gelirse ne olur?</strong></summary>
 
-Yeni FM sürümü ölçülmüş sürümler listesinde olmadığından uygulama onu test edilmemiş sayar: verileri okur ve plan üretir, ancak **Ayarlar → FM bağlantısı** altındaki **Test edilmemiş FM sürümünde yazmaya izin ver** açılana kadar FM'ye hiçbir şey yazmaz (takvim, otomatik koruma, bireysel yoğunluk). Bu kilit yalnızca bir kontrol başarısız olduğunda değil, tanınmayan her sürümde geçerlidir. Seçenek açıkken de her yazma önce doğrulanır.
+Yeni FM sürümü test edilmediği için uygulama onu test edilmemiş sayar: verileri okur ve plan üretir, ancak **Ayarlar → FM bağlantısı** altındaki **Test edilmemiş FM sürümünde yazmaya izin ver** açılana kadar FM'ye hiçbir şey yazmaz (takvim, otomatik koruma, bireysel yoğunluk). Bu kilit yalnızca bir kontrol başarısız olduğunda değil, tanınsın ya da tanınmasın, test edilmemiş her sürümde geçerlidir. Seçenek açıkken de her yazma önce doğrulanır.
 
 </details>
 
